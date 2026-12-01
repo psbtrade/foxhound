@@ -55,6 +55,7 @@
       "allowToChangeInstallationDirectory": true,
       "deleteAppDataOnUninstall": false
     },
-    "publish": null
+    "publish": null,
+    "afterSign": "engine-manifest.cjs"
   }
 }
