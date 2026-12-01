@@ -148,7 +148,10 @@ pub fn check(path: &str, content: &[u8]) -> Vec<String> {
     let mut problems = Vec::new();
     let name = path.rsplit('/').next().unwrap_or(path);
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
-    let allowed = ALLOWED_NAMES.contains(&name)
+    // Studio's authored UI source only; binary and embedded-data checks still apply.
+    let studio_source = path.starts_with("studio/")
+        && ext.as_deref().is_some_and(|e| matches!(e, "js" | "cjs" | "html" | "css"));
+    let allowed = studio_source || ALLOWED_NAMES.contains(&name)
         || ext
             .as_deref()
             .is_some_and(|e| ALLOWED_EXTENSIONS.contains(&e));
@@ -234,6 +237,9 @@ mod tests {
     #[test]
     fn accepts_source() {
         assert!(check("crates/x/src/lib.rs", b"fn main() {}\n").is_empty());
+        assert!(check("studio/main.js", b"const x = 1;").is_empty());
+        assert!(!check("studio/asset.webp", b"RIFFfake").is_empty());
+        assert!(!check("studio/main.js", &vec![b'A'; 1024]).is_empty());
         assert!(check(".gitignore", b"/target/\n").is_empty());
         assert!(check(".githooks/pre-commit", b"#!/bin/sh\n").is_empty());
     }

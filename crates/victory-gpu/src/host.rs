@@ -1159,6 +1159,23 @@ fn create() -> windows::core::Result<Host> {
             victory_shader::emit::set_host_rdna(vendor == Some(0x1002) && o1.WaveLaneCountMin == 32 && o1.WaveLaneCountMax == 64);
             victory_shader::emit::set_host_nvidia(vendor == Some(0x10DE));
         }
+        // Report capabilities only. Do not select a different barrier model or
+        // change heap types until their lifetime and synchronization are validated.
+        let mut o12 = D3D12_FEATURE_DATA_D3D12_OPTIONS12::default();
+        let enhanced = device
+            .CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12, (&raw mut o12).cast(), size_of_val(&o12) as u32)
+            .is_ok() && o12.EnhancedBarriersSupported.as_bool();
+        let mut o16 = D3D12_FEATURE_DATA_D3D12_OPTIONS16::default();
+        let upload = device
+            .CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS16, (&raw mut o16).cast(), size_of_val(&o16) as u32)
+            .is_ok() && o16.GPUUploadHeapSupported.as_bool();
+        tracing::info!(
+            target: "victory_gpu::adaptive",
+            "adaptive dx: enhanced_barriers={} gpu_upload_heap={} background_pause_requested={}",
+            u8::from(enhanced),
+            u8::from(upload),
+            u8::from(std::env::var_os("VICTORY_D3D12_BACKGROUND").is_some_and(|v| v == "0"))
+        );
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
             .flatten();
@@ -10954,6 +10971,24 @@ impl Meter {
         let [back_ms, back_mb] = [0, 1].map(|i| {
             COPY_BACK[i].swap(0, Ordering::Relaxed) as f64 / [1e3, 1e6][i] / frames
         });
+        let [wait_us, max_us, wait_count, timeouts] = crate::pipeline::take_wait_stats();
+        tracing::info!(
+            target: "victory_gpu::adaptive",
+            "adaptive pipeline: pending={} wait_total_us={wait_us} wait_max_us={max_us} waits={wait_count} timeouts={timeouts}",
+            crate::pipeline::making()
+        );
+        crate::residency::observe_frame_load(ms, cpu, texture_ms);
+        // Stable, compact diagnostic contract for the launcher's live monitor.
+        // No game coordinates or assets; metrics from the layer itself.
+        let (budget_mib, used_mib) = host()
+            .and_then(|h| h.video_memory())
+            .map_or((0, 0), |[budget, used, ..]| (budget >> 20, used >> 20));
+        let queued = crate::draw::HEAP_TEXTURES_QUEUE[0].load(Ordering::Relaxed);
+        tracing::info!(
+            target: "victory_gpu::adaptive",
+            "adaptive metrics: fps={fps:.2} cpu_ms={cpu:.2} gpu_wait_ms={gpu:.2} copy_ms={copy_ms:.2} texture_ms={texture_ms:.2} draws={draws:.0} queued={queued} vram_used_mib={used_mib} vram_budget_mib={budget_mib} pressure={}",
+            u8::from(crate::residency::pressured())
+        );
         let dropped = crate::draw::take_dropped() as f64 / frames;
         let indirect = crate::list::take_indirect() as f64 / frames;
         let left_out = crate::pipeline::take_left_out() as f64 / frames;

@@ -1,0 +1,61 @@
+{
+  "name": "vi-adaptive-studio",
+  "version": "1.2.0",
+  "description": "Independent local Foxhound performance studio",
+  "author": "VI Adaptive",
+  "main": "main.js",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test.cjs",
+    "dist": "electron-builder --win nsis --x64 --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.viadaptive.studio",
+    "productName": "VI Adaptive Studio",
+    "artifactName": "VI-Adaptive-Studio-Setup-${version}.${ext}",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "index.html",
+      "style.css",
+      "renderer.js",
+      "config.cjs",
+      "build-info.json",
+      "package.json",
+      "diagnostics.cjs"
+    ],
+    "extraResources": [
+      {
+        "from": "engine",
+        "to": "engine"
+      },
+      {
+        "from": "source.zip",
+        "to": "source.zip"
+      }
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": null,
+    "afterSign": "engine-manifest.cjs"
+  }
+}
