@@ -554,6 +554,7 @@ namespace Foxhound
         // whether the shaders are gone through again.
         public static readonly string[] NotOfShaders = {
             "VICTORY_DLSS", "VICTORY_DLSS_MODE", "VICTORY_DLSS_PRESET", "VICTORY_FRAMEGEN", "VICTORY_STREAMLINE_DIR", "VICTORY_VRAM_BUDGET_MB", "VICTORY_ADAPTIVE_STREAMING",
+            "VICTORY_PIPELINE_WORKERS", "VICTORY_DSTORAGE_WORKERS", "VICTORY_DSTORAGE_PRIORITY", "VICTORY_D3D12_BACKGROUND",
             "VICTORY_FRAME_INTERVAL_MS", "VICTORY_RECORD", "VICTORY_LOG", "VICTORY_GAME_DIR", "VICTORY_LEVELS_ON_DEMAND", "VICTORY_RIPE_BLOCKS",
             "VICTORY_AMBIENT", "VICTORY_AMBIENT_AIR", "VICTORY_AMBIENT_SPECULAR", "VICTORY_BVH_BUILDER", "VICTORY_DISPLAY", "VICTORY_LAUNCHER_KEYS", "VICTORY_CONTROLS_FILE",
             "VICTORY_PLACED_ORDER", "VICTORY_FRAMEGEN_FRAMES", "VICTORY_DATA_DIR", "VICTORY_GAMERTAG", "VICTORY_TEARING", "VICTORY_FSR_FRAMEGEN", "VICTORY_LEAVE_OUT", "VICTORY_HELPER_PRIORITY", "VICTORY_FG_RECT", "VICTORY_FG_BARS_CLEAR", "VICTORY_BCPACK_SAMPLES",
@@ -610,7 +611,19 @@ namespace Foxhound
             }
             double limit;
             if (double.TryParse(s.Get("vram", "auto"), out limit)) env["VICTORY_VRAM_BUDGET_MB"] = ((int)(limit * 1024)).ToString();
-            if (s.Get("adaptive_streaming", "0") == "1") env["VICTORY_ADAPTIVE_STREAMING"] = "1";
+            // Explicit opt-in; all switches below already have engine implementations.
+            // Keep the normal graphics settings and shader translation unchanged.
+            bool dxAdaptive = s.Get("dx_profile", "standard") == "adaptive";
+            if (s.Get("adaptive_streaming", "0") == "1" || dxAdaptive) env["VICTORY_ADAPTIVE_STREAMING"] = "1";
+            if (dxAdaptive)
+            {
+                int threads = System.Environment.ProcessorCount;
+                int workers = Math.Max(2, Math.Min(MemoryCheck.RamGb() <= 32.5 ? 6 : 12, threads / 2));
+                env["VICTORY_PIPELINE_WORKERS"] = workers.ToString(CultureInfo.InvariantCulture);
+                env["VICTORY_DSTORAGE_WORKERS"] = Math.Max(1, Math.Min(8, threads / 2)).ToString(CultureInfo.InvariantCulture);
+                env["VICTORY_DSTORAGE_PRIORITY"] = "-1";
+            }
+            if (s.Get("dx_background", "default") == "paused") env["VICTORY_D3D12_BACKGROUND"] = "0";
             string textures = s.Get("textures", "auto");
             // (auto was "on demand under 11 GB" until 2026-11-28: on a 6 GB card it left a first scene's textures and
             // models missing, ~19,600 waiting; off, as the layer's default, they load)
@@ -2133,6 +2146,7 @@ namespace Foxhound
                 foreach (KeyValuePair<string, string> p in env) if (p.Key != "VICTORY_GAME_DIR") parts.Add(p.Key + "=" + p.Value);
                 parts.Sort(StringComparer.Ordinal);
                 log.WriteLine("# session UTC=" + DateTime.UtcNow.ToString("o"));
+                log.WriteLine("# dx_profile=" + store.Get("dx_profile", "standard") + " dx_background=" + store.Get("dx_background", "default"));
                 log.WriteLine("# launcher " + Application.ProductVersion + "; card: " + card.Name + string.Format(" {0:0.#} GB", card.Gb) + "; console=" + console + "; display=" + store.Get("display", "fullscreen") + "; switches: " + string.Join(" ", parts.ToArray()));
                 Process p2 = new Process();
                 p2.StartInfo = Info(Victory, "run \"" + exe + "\" --console " + console + " --execute", here, env);
