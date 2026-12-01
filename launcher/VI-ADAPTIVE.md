@@ -1,4 +1,4 @@
-# VI Adaptive Engine v0.6.1 — preview
+# VI Adaptive Engine v0.6.2 — preview
 
 Independent, unofficial fork of Foxhound. Original procedural sunset artwork; no game art or assets are included. GPL-3.0-or-later. Keep the executable, engine and accompanying files together.
 
@@ -20,5 +20,5 @@ Export logs builds a local ZIP of the latest session and relevant preparation lo
 A power loss or hard PC freeze may prevent an END marker; earlier flushed samples remain best-effort. The launcher cannot guarantee recovery from a GPU driver hang.
 
 ## Development
-This version changes the native Windows launcher, not the underlying GPU/streaming algorithms. Existing memory safeguards and shader cache behavior remain upstream. Use controlled A/B tests: same save, route, driver, settings and warm-cache state; compare native frame-time p95/p99, stalls over 50/100 ms, memory and exit status. Test one variable per run. Do not equate generated frames with native FPS.
+This version also changes the engine's speculative 64 KiB buffer refill: when the existing host memory pressure/critical commit guard is active, it suspends optional new allocations and resumes after recovery; if speculative allocation fails it backs off rather than busy-looping. Existing buffers remain available and no live resources are removed. Shader/pipeline preparation worker counts are capped using current available physical and commit memory (up to 8 shader threads and 4 pipeline processes on a 32 GiB host); empty shader caches and non-skipped preparation failures trigger a check instead of proceeding silently. This is not a measured improvement in gameplay FPS. Use controlled A/B tests: same save, route, driver, settings and warm-cache state; compare native frame-time p95/p99, stalls over 50/100 ms, memory and exit status. Test one variable per run. Do not equate generated frames with native FPS.
 Planned: frame-time ingestion and benchmark comparison, explicit memory budget instrumentation in Rust, and adaptive texture prefetch/LOD only where the engine supports it. No hot graphics setting changes or automatic game-process termination are introduced by this version.
