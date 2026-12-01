@@ -1567,8 +1567,8 @@ namespace Foxhound
                 Directory.CreateDirectory(Store.LogDir);
                 string[] files = Directory.GetFiles(Store.LogDir, "foxhound-*.log");
                 Array.Sort(files, StringComparer.Ordinal);
-                if (files.Length == 0) { status.Text = "Aucun journal de partie pour le moment."; return; }
-                string latest = files[files.Length-1];
+                string latest = files.Length == 0 ? null : files[files.Length-1];
+                if (latest == null && !File.Exists(Path.Combine(Store.LogDir,"prepare.log")) && !File.Exists(Path.Combine(Store.LogDir,"launcher-errors.log"))) { status.Text = "Aucun journal pour le moment."; return; }
                 if (MessageBox.Show(this, "Exporter les journaux de la derniere partie et de la preparation ? Ils peuvent contenir des chemins locaux. Verifie le ZIP avant de le partager. Aucun fichier du jeu, cache, capture ou dump ne sera inclus.", "Diagnostics", MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes) return;
                 using (SaveFileDialog d = new SaveFileDialog())
                 {
@@ -1580,10 +1580,10 @@ namespace Foxhound
                         using (FileStream f = new FileStream(temporary, FileMode.CreateNew))
                         using (var z = new System.IO.Compression.ZipArchive(f, System.IO.Compression.ZipArchiveMode.Create))
                         {
-                            string[] inputs = { latest, Path.ChangeExtension(latest,"telemetry.csv"), Path.ChangeExtension(latest,"session.txt"), Path.ChangeExtension(latest,"gpu.csv"), Path.Combine(Store.LogDir,"prepare.log"), Path.Combine(Store.LogDir,"launcher-errors.log") };
+                            string[] inputs = { latest, latest==null?null:Path.ChangeExtension(latest,"telemetry.csv"), latest==null?null:Path.ChangeExtension(latest,"session.txt"), latest==null?null:Path.ChangeExtension(latest,"gpu.csv"), Path.Combine(Store.LogDir,"prepare.log"), Path.Combine(Store.LogDir,"launcher-errors.log"), Path.Combine(Store.LogDir,"get-d3d12.log") };
                             foreach(string input in inputs)
                             {
-                                if(!File.Exists(input)) continue;
+                                if(string.IsNullOrEmpty(input) || !File.Exists(input)) continue;
                                 var entry = z.CreateEntry(Path.GetFileName(input), System.IO.Compression.CompressionLevel.Fastest);
                                 using(var dest = entry.Open()) using(var source = new FileStream(input,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)) source.CopyTo(dest);
                             }
@@ -1712,7 +1712,9 @@ namespace Foxhound
             }
             if (MessageBox.Show(this, "Foxhound exige les ressources a cote du build. Copier cet EXE dans le dossier du jeu ?\n" + dest,
                 "Import local", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return null;
-            File.Copy(source, dest, false);
+            string temporary = dest + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try { File.Copy(source, temporary, false); File.Move(temporary, dest); }
+            finally { if (File.Exists(temporary)) File.Delete(temporary); }
             return dest;
         }
 
@@ -1924,6 +1926,7 @@ namespace Foxhound
             catch (Exception e)
             {
                 string text = e.Message;
+                SessionTrace.LauncherFault(e);
                 Ui(delegate { BackToLauncher("Could not prepare: " + text); });
             }
         }
@@ -2002,6 +2005,7 @@ namespace Foxhound
                 List<string> parts = new List<string>();
                 foreach (KeyValuePair<string, string> p in env) if (p.Key != "VICTORY_GAME_DIR") parts.Add(p.Key + "=" + p.Value);
                 parts.Sort(StringComparer.Ordinal);
+                log.WriteLine("# session UTC=" + DateTime.UtcNow.ToString("o"));
                 log.WriteLine("# launcher " + Application.ProductVersion + "; card: " + card.Name + string.Format(" {0:0.#} GB", card.Gb) + "; console=" + console + "; display=" + store.Get("display", "fullscreen") + "; switches: " + string.Join(" ", parts.ToArray()));
                 Process p2 = new Process();
                 p2.StartInfo = Info(Victory, "run \"" + exe + "\" --console " + console + " --execute", here, env);
@@ -2028,6 +2032,7 @@ namespace Foxhound
             }
             catch (Exception e)
             {
+                SessionTrace.LauncherFault(e);
                 BackToLauncher("The title could not be started: " + e.Message);
             }
         }
@@ -2258,7 +2263,7 @@ namespace Foxhound
         }
         void StartGpu(string gpu)
         {
-            if(gpu.IndexOf("NVIDIA",StringComparison.OrdinalIgnoreCase)<0) return;
+            if(string.IsNullOrEmpty(gpu) || gpu.IndexOf("NVIDIA",StringComparison.OrdinalIgnoreCase)<0) return;
             string smi=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),"nvidia-smi.exe");
             if(!File.Exists(smi)) smi=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"NVIDIA Corporation\NVSMI\nvidia-smi.exe");
             if(!File.Exists(smi)) { Mark("NVIDIA telemetry unavailable (nvidia-smi not found in standard paths)."); return; }
