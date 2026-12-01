@@ -280,6 +280,14 @@ static WAITING: AtomicU64 = AtomicU64::new(0);
 /// Draws and dispatches (direct and indirect) asked of a pipeline left out on
 /// purpose ([`left_out`]), since the last [`take_left_out`].
 static LEFT_OUT: AtomicU64 = AtomicU64::new(0);
+static WAIT_US: AtomicU64 = AtomicU64::new(0);
+static WAIT_MAX_US: AtomicU64 = AtomicU64::new(0);
+static WAIT_COUNT: AtomicU64 = AtomicU64::new(0);
+static WAIT_TIMEOUTS: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn take_wait_stats() -> [u64; 4] {
+    [&WAIT_US, &WAIT_MAX_US, &WAIT_COUNT, &WAIT_TIMEOUTS].map(|v| v.swap(0, Ordering::Relaxed))
+}
 
 /// See [`LEFT_OUT`] (for the frame line).
 pub(crate) fn take_left_out() -> u64 {
@@ -375,6 +383,11 @@ fn wait(p: &Pending, frame: u64) {
     let started = Instant::now();
     p.completion.wait(started, left, || p.made.get().is_some());
     let waited = started.elapsed().min(left);
+    let actual_us = started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64;
+    WAIT_US.fetch_add(actual_us, Ordering::Relaxed);
+    WAIT_MAX_US.fetch_max(actual_us, Ordering::Relaxed);
+    WAIT_COUNT.fetch_add(1, Ordering::Relaxed);
+    if p.made.get().is_none() { WAIT_TIMEOUTS.fetch_add(1, Ordering::Relaxed); }
     if screen && waited > Duration::from_millis(500) {
         tracing::info!(
             ms = waited.as_millis() as u64,
@@ -472,15 +485,21 @@ impl Queue {
         Some(prev == NOT_QUEUED)
     }
 
+    #[cfg(test)]
     fn pop(&mut self, screens_only: bool, slow_limit: usize) -> Option<Arc<Pending>> {
+        self.pop_with_policy(screens_only, slow_limit, true)
+    }
+
+    fn pop_with_policy(&mut self, screens_only: bool, slow_limit: usize, allow_early: bool) -> Option<Arc<Pending>> {
         // An early entry can have been promoted and claimed already.
         let unclaimed = |list: &mut VecDeque<Arc<Pending>>| {
             std::iter::from_fn(|| list.pop_front()).find(|p| p.queue_state.load(Ordering::Relaxed) == EARLY)
         };
         let mut p = self.screen.pop_front();
         if p.is_none() && !screens_only {
-            p = self.requested.pop_front().or_else(|| unclaimed(&mut self.early));
-            if p.is_none() && self.slow_now < slow_limit {
+            p = self.requested.pop_front();
+            if p.is_none() && allow_early { p = unclaimed(&mut self.early); }
+            if p.is_none() && allow_early && self.slow_now < slow_limit {
                 p = unclaimed(&mut self.slow);
                 if let Some(p) = &p {
                     p.was_slow.store(true, Ordering::Relaxed);
@@ -523,13 +542,24 @@ fn start(p: &Arc<Pending>, priority: u8) {
 /// Workers that make passes over the screen alone, besides the others.
 const SCREEN_WORKERS: usize = 2;
 
+fn pressure_guard() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VICTORY_ADAPTIVE_STREAMING").as_deref() == Ok("1"))
+}
+
 fn next(screens_only: bool) -> Arc<Pending> {
     let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     loop {
-        if let Some(p) = queue.pop(screens_only, slow_limit()) {
+        let allow_early = !pressure_guard() || !(crate::residency::pressured() || crate::residency::critical_commit());
+        if let Some(p) = queue.pop_with_policy(screens_only, slow_limit(), allow_early) {
             return p;
         }
-        queue = AVAILABLE.wait(queue).unwrap_or_else(|e| e.into_inner());
+        // Recovery can happen without a new submission; a bounded sleep avoids a busy loop.
+        queue = if allow_early {
+            AVAILABLE.wait(queue).unwrap_or_else(|e| e.into_inner())
+        } else {
+            AVAILABLE.wait_timeout(queue, Duration::from_millis(250)).unwrap_or_else(|e| e.into_inner()).0
+        };
     }
 }
 
@@ -780,6 +810,18 @@ mod tests {
 
     /// Passes over the screen go before all others, and workers of their own
     /// take nothing else.
+    #[test]
+    fn pressure_defers_only_speculative_pipelines() {
+        let early = Arc::new(Pending::new(Vec::new(), None));
+        let requested = Arc::new(Pending::new(Vec::new(), None));
+        let mut queue = Queue::new();
+        assert_eq!(queue.push(&early, EARLY), Some(true));
+        assert!(queue.pop_with_policy(false, 1, false).is_none());
+        assert_eq!(queue.push(&requested, REQUESTED), Some(true));
+        assert!(Arc::ptr_eq(&queue.pop_with_policy(false, 1, false).unwrap(), &requested));
+        assert!(Arc::ptr_eq(&queue.pop_with_policy(false, 1, true).unwrap(), &early));
+    }
+
     #[test]
     fn passes_over_the_screen_go_first() {
         let of = |screen| {
