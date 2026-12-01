@@ -36,8 +36,8 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Settings and start for the foxhound layer")]
 [assembly: AssemblyCompany("readmet3xt-lab")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later")]
-[assembly: AssemblyVersion("0.7.0.0")]
-[assembly: AssemblyFileVersion("0.7.0.0")]
+[assembly: AssemblyVersion("0.8.0.0")]
+[assembly: AssemblyFileVersion("0.8.0.0")]
 
 namespace Foxhound
 {
@@ -486,8 +486,8 @@ namespace Foxhound
                     new string[] { "Auto (what Windows gives; card: " + cardText + ")", "6 GB", "8 GB", "10 GB", "12 GB", "16 GB", "20 GB", "24 GB" },
                     "The most of the card's memory the layer plans with. Auto: the budget Windows reports. A lower limit leaves memory to other programs and keeps a small card from overflowing into the PC's memory (which is slow). The tested setup uses 11.6 GB at 1440p; under 12 GB choose the Series S profile."),
                 new Opt("adaptive_streaming", "Streaming adaptatif", false, "0",
-                    new string[] { "0", "1" }, new string[] { "Off (reference Foxhound)", "On (experimental, stabilite)" },
-                    "Experimental: limits only speculative texture work when submission and streaming costs are high, with hysteresis. Required textures and existing memory guards are unchanged. Restart to apply; compare the same route with Off and On."),
+                    new string[] { "0", "1" }, new string[] { "Off (reference Foxhound)", "On (Anti-stutter experimental)" },
+                    "Experimental: limits speculative texture work when submission and streaming costs are high, and defers optional pipeline compilation under memory pressure. Required work and existing safeguards remain unchanged. Restart to apply; compare the same route with Off and On."),
                 new Opt("textures", "Texture loading", false, "auto",
                     new string[] { "auto", "sharp", "ondemand" },
                     new string[] { "Auto (all detail)", "All detail loaded (sharp)", "Detail on demand (less VRAM, blurry or missing textures)" },
@@ -1402,13 +1402,13 @@ namespace Foxhound
             Label note = Theme.Label("F1 or Esc: back to the game. The game keeps running behind this menu.", Theme.Small, Theme.Dim);
             note.Location = new Point(30, 58);
             panel = new OptionsPanel(store, card, true, 624);
-            panel.Location = new Point(28, 252);
+            panel.Location = new Point(28, 278);
             panel.Changed += delegate(Opt o) { Count(); if (Changed != null) Changed(o); };
             waiting = Theme.Label("", Theme.Small, Theme.Accent);
-            waiting.Location = new Point(30, 252 + panel.Height + 2);
+            waiting.Location = new Point(30, 278 + panel.Height + 2);
             Label other = Theme.Label("Game folder, Streamline folder and further switches: in the launcher window, after quitting.", Theme.Small, Theme.Dim);
-            other.Location = new Point(30, 252 + panel.Height + 22);
-            int by = 252 + panel.Height + 52;
+            other.Location = new Point(30, 278 + panel.Height + 22);
+            int by = 278 + panel.Height + 52;
             Button back = Theme.Button("Back to the game", true);
             back.Location = new Point(28, by); back.Width = 160;
             Button keys = Theme.Button("Controls", false);
@@ -1428,20 +1428,20 @@ namespace Foxhound
                 if (Ask("Quit the game?\n\nProgress since the title's last save is lost.") && Quit != null) Quit();
             };
             liveLabel = new Label();
-            liveLabel.Location=new Point(28,88); liveLabel.Size=new Size(624,100);
+            liveLabel.Location=new Point(28,88); liveLabel.Size=new Size(624,126);
             liveLabel.Font=Theme.Body; liveLabel.ForeColor=Theme.Text; liveLabel.BackColor=Theme.Panel;
             liveLabel.Text="En attente des mesures du moteur...";
             area=new ComboBox(); area.DropDownStyle=ComboBoxStyle.DropDownList; area.Font=Theme.Body;
-            area.Location=new Point(28,200); area.Size=new Size(188,30);
+            area.Location=new Point(28,226); area.Size=new Size(188,30);
             area.Items.AddRange(LiveSceneMetrics.Areas);
             area.SelectedIndex=0;
             if(live!=null) area.SelectedItem=live.Area;
             area.SelectedIndexChanged+=delegate { if(live!=null && area.SelectedItem!=null) live.SelectArea(area.SelectedItem.ToString()); };
             Button mark=Theme.Button("Signaler un defaut",false);
-            mark.Location=new Point(228,196); mark.Width=174;
+            mark.Location=new Point(228,222); mark.Width=174;
             mark.Click+=delegate { if(live!=null) live.MarkIssue(); };
             Button learn=Theme.Button("Bilan de zone",false);
-            learn.Location=new Point(414,196); learn.Width=238;
+            learn.Location=new Point(414,222); learn.Width=238;
             learn.Click+=delegate { if(live!=null) MessageBox.Show(this,live.AreaSummary(),"Zone / mesures cumulees",MessageBoxButtons.OK,MessageBoxIcon.Information); };
             liveTimer.Interval=1000;
             liveTimer.Tick+=delegate { liveLabel.Text=live==null?"Telemetrie non disponible":live.Display(); };
@@ -2324,7 +2324,7 @@ namespace Foxhound
             {
                 g.DrawString("VI ADAPTIVE",f,ink,18,24);
                 g.DrawString("VICE CITY EDITION   /   PERFORMANCE STUDIO",sub,ink,20,65);
-                g.DrawString("LOCAL ENGINE    |    v0.7 PREVIEW",sub,ink,20,86);
+                g.DrawString("LOCAL ENGINE    |    v0.8 PREVIEW",sub,ink,20,86);
             }
         }
     }
@@ -2447,7 +2447,7 @@ namespace Foxhound
         readonly object gate=new object();
         readonly string file, history;
         readonly Dictionary<string,Stat> stats=new Dictionary<string,Stat>();
-        string area=Areas[0], memory="", fault="", latest="";
+        string area=Areas[0], memory="", fault="", latest="", pipeline="";
         double p95,p99,worst;
         long frames,over50,over100;
         bool hasFrame;
@@ -2495,6 +2495,11 @@ namespace Foxhound
         public void Flush() { lock(gate) Save(); }
         public void Observe(string line)
         {
+            if(line.IndexOf("adaptive pipeline:",StringComparison.Ordinal)>=0) {
+                Match p=Regex.Match(line,@"adaptive pipeline: pending=(\d+) wait_total_us=(\d+) wait_max_us=(\d+) waits=(\d+) timeouts=(\d+)");
+                if(p.Success) lock(gate) pipeline="Pipelines "+p.Groups[1].Value+" | Attente max "+N(Num(p.Groups[3].Value)/1000)+" ms | Timeouts "+p.Groups[5].Value;
+                return;
+            }
             if(line.IndexOf("frame times:",StringComparison.Ordinal)<0 && line.IndexOf("adaptive metrics:",StringComparison.Ordinal)<0) {
                 if(line.IndexOf("host memory pressure:",StringComparison.Ordinal)>=0 || line.IndexOf("host GPU failure",StringComparison.Ordinal)>=0 || line.IndexOf("shader does not translate",StringComparison.Ordinal)>=0) lock(gate) fault="Alerte moteur: "+(line.IndexOf("host GPU failure",StringComparison.Ordinal)>=0?"GPU":line.IndexOf("shader does not translate",StringComparison.Ordinal)>=0?"shader non traduit":"pression memoire");
                 return;
@@ -2527,7 +2532,7 @@ namespace Foxhound
                 string v=latest.Length==0?"En attente des mesures du moteur":latest;
                 if(latest.Length>0 && (DateTime.UtcNow-updated).TotalSeconds>5) v="Mesures anciennes / moteur sans nouvelles donnees\n"+v;
                 else if(latest.Length>0) v+="\nP95 "+N(p95)+" ms | P99 "+N(p99)+" ms | Stalls >100 ms "+over100;
-                return v+"\n"+memory+"\n"+fault;
+                return v+"\n"+memory+"\n"+pipeline+"\n"+fault;
             }
         }
         public string AreaSummary()
