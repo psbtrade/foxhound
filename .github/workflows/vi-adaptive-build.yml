@@ -1,5 +1,7 @@
-name: VI Adaptive Studio - Electron Windows
+name: VI Adaptive - Windows x64
 on:
+  pull_request:
+    branches: [main]
   workflow_dispatch:
     inputs:
       publish_release:
@@ -8,13 +10,6 @@ on:
         default: false
   push:
     branches: ['vi-adaptive/**']
-    paths:
-      - 'studio/**'
-      - 'launcher/**'
-      - 'crates/**'
-      - 'apps/**'
-      - 'scripts/build-launcher.ps1'
-      - '.github/workflows/vi-adaptive-build.yml'
 permissions:
   contents: read
 concurrency:
