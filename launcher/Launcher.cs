@@ -2041,7 +2041,7 @@ namespace Foxhound
                 if(warmExit != 0 && !skippedWarm) { Ui(delegate { BackToLauncher("Preparation des pipelines en echec. Voir prepare.log."); }); return; }
                 if (prepareOnlySession)
                 {
-                    Ui(delegate { if (prepareOnly) { if (loading != null) { loading.Close(); loading = null; } if(studioBridge) BridgeExit("Preparation terminee.",0); else Application.Exit(); } else BackToLauncher(skippedWarm ? "Shaders traduits. Preparation des pipelines interrompue." : "Preparation terminee. Tu peux lancer le jeu."); });
+                    Ui(delegate { if (prepareOnly) { if (loading != null) { loading.Close(); loading = null; } if(studioBridge) BridgeExit(skippedWarm ? "Shaders traduits; warmup interrompu." : "Preparation terminee.",skippedWarm?2:0); else Application.Exit(); } else BackToLauncher(skippedWarm ? "Shaders traduits. Preparation des pipelines interrompue." : "Preparation terminee. Tu peux lancer le jeu."); });
                     return;
                 }
                 Stage("Starting the title", known == 0
@@ -2169,6 +2169,8 @@ namespace Foxhound
 
         void BackToLauncher(string text)
         {
+            int bridgeCode=1;
+            try { if(game!=null && game.HasExited) bridgeCode=game.ExitCode; } catch(Exception) {}
             watch.Stop();
             if (trace != null) { trace.Finish(game, text); trace = null; }
             if(scene!=null) { scene.Flush(); scene=null; }
@@ -2178,7 +2180,7 @@ namespace Foxhound
             if (log != null) { lock (log) { log.Dispose(); } log = null; }
             window = IntPtr.Zero;
             status.Text = text;
-            if(studioBridge) { BridgeExit(text, 0); return; }
+            if(studioBridge) { BridgeExit(text, bridgeCode); return; }
             panel.Fill();
             Show();
             Activate();
