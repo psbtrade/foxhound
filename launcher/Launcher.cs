@@ -36,8 +36,8 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Settings and start for the foxhound layer")]
 [assembly: AssemblyCompany("readmet3xt-lab")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later")]
-[assembly: AssemblyVersion("0.6.1.0")]
-[assembly: AssemblyFileVersion("0.6.1.0")]
+[assembly: AssemblyVersion("0.6.2.0")]
+[assembly: AssemblyFileVersion("0.6.2.0")]
 
 namespace Foxhound
 {
@@ -220,6 +220,20 @@ namespace Foxhound
         {
             Status s = new Status();
             return GlobalMemoryStatusEx(s) ? s.TotalPhys / 1073741824.0 : 0;
+        }
+
+        // Conservative preparation worker counts, based on currently available memory.
+        // Leave CPU and commit headroom for Windows and the display driver.
+        public static int PreparationJobs(bool pipelines)
+        {
+            int cores = Environment.ProcessorCount;
+            Status s = new Status();
+            int cpuLimit = pipelines ? Math.Max(1, cores / 3) : Math.Max(1, cores / 2);
+            if (!GlobalMemoryStatusEx(s)) return Math.Min(cpuLimit, 2);
+            double available = Math.Min(s.AvailPhys, s.AvailPageFile) / 1073741824.0;
+            int byMemory = Math.Max(1, (int)Math.Floor((available - 4.0) / (pipelines ? 2.5 : 1.5)));
+            int cap = s.TotalPhys <= 32UL * 1073741824UL ? (pipelines ? 4 : 8) : (pipelines ? 8 : 16);
+            return Math.Max(1, Math.Min(cap, Math.Min(cpuLimit, byMemory)));
         }
 
         // Null when there is enough, else the warning's text.
@@ -1445,6 +1459,7 @@ namespace Foxhound
         Process game;          // the running title
         Process tool;          // a preparing tool
         volatile bool cancelled;
+        volatile bool skippedWarm;
         StreamWriter log;
         string logPath = "";
         IntPtr window = IntPtr.Zero;
@@ -1843,8 +1858,9 @@ namespace Foxhound
             env["VICTORY_GAME_DIR"] = Path.GetDirectoryName(exe);
             string console = Settings.SeriesS(store) ? "series-s" : "series-x";
             cancelled = false;
+            skippedWarm = false;
             loading = new LoadingForm();
-            loading.Skipped += delegate { EndProcess(tool); };
+            loading.Skipped += delegate { skippedWarm = true; EndProcess(tool); };
             loading.Cancelled += delegate { cancelled = true; EndProcess(tool); EndProcess(game); };
             loading.Show();
             Hide();
@@ -1892,8 +1908,13 @@ namespace Foxhound
                 string before = File.Exists(stampFile) ? File.ReadAllText(stampFile) : "";
                 string prepLog = Path.Combine(Store.LogDir, "prepare.log");
                 File.WriteAllText(prepLog, "");
+                int shaderJobs=MemoryCheck.PreparationJobs(false);
+                File.AppendAllText(prepLog, "# UTC "+DateTime.UtcNow.ToString("o")+" shader_jobs="+shaderJobs+" logical_cpu="+Environment.ProcessorCount+" RAM_GiB="+MemoryCheck.RamGb().ToString("0.0", CultureInfo.InvariantCulture)+"\n");
                 DateTime began = DateTime.Now;
-                if (before != stamp)
+                string cacheRoot = Settings.CacheDir(store);
+                if (cacheRoot.Length == 0) cacheRoot = Settings.DefaultCacheDir;
+                string shaderDir = Path.Combine(cacheRoot,"shaders");
+                if (before != stamp || !Directory.Exists(shaderDir) || Directory.GetFileSystemEntries(shaderDir).Length == 0)
                 {
                     int total = 0;
                     int.TryParse(store.Get("shader_total", "0"), out total);
@@ -1901,7 +1922,7 @@ namespace Foxhound
                     if (total == 0) total = 25758;
                     int last = 0;
                     Stage("Translating the title's shaders", "Once per version of Foxhound and set of switches: a few minutes.", -1, 0);
-                    int code = RunTool("shaders \"" + Path.GetDirectoryName(exe) + "\"", toolEnv, prepLog, delegate(string line)
+                    int code = RunTool("shaders --jobs " + shaderJobs.ToString(CultureInfo.InvariantCulture) + " \"" + Path.GetDirectoryName(exe) + "\"", toolEnv, prepLog, delegate(string line)
                     {
                         Match m = Regex.Match(line, @"^(\d+) shaders in the cache");
                         if (!m.Success) return;
@@ -1909,7 +1930,7 @@ namespace Foxhound
                         Stage("Translating the title's shaders", string.Format("{0:N0} shaders done, {1:0} s. Once per version of Foxhound and set of switches.", last, (DateTime.Now - began).TotalSeconds), last, total);
                     });
                     if (cancelled) { Ui(delegate { BackToLauncher("Cancelled."); }); return; }
-                    if (code != 0) { Ui(delegate { BackToLauncher("The shaders could not be translated (see prepare.log under Logs). Is the game folder right?"); }); return; }
+                    if (code != 0 || last == 0) { Ui(delegate { BackToLauncher("Aucun shader exploitable ou preparation en echec. Verifie les ressources et prepare.log."); }); return; }
                     File.WriteAllText(stampFile, stamp);
                     if (last > 0) { int t = last; Ui(delegate { store.Set("shader_total", t.ToString()); store.Save(); }); }
                 }
@@ -1917,7 +1938,9 @@ namespace Foxhound
                 Stage("Compiling pipelines", "Those earlier runs asked for. Seconds; much longer after an update of Foxhound or of the graphics driver.", -1, 0);
                 int known = -1;
                 Ui(delegate { if (loading != null) loading.CanSkip(true); });
-                RunTool("warm", toolEnv, prepLog, delegate(string line)
+                int warmJobs=MemoryCheck.PreparationJobs(true);
+                File.AppendAllText(prepLog,"# UTC "+DateTime.UtcNow.ToString("o")+" pipeline_jobs="+warmJobs+"\n");
+                int warmExit = RunTool("warm --jobs "+warmJobs.ToString(CultureInfo.InvariantCulture), toolEnv, prepLog, delegate(string line)
                 {
                     Match k = Regex.Match(line, @"^(\d+) pipelines known");
                     if (k.Success) known = int.Parse(k.Groups[1].Value);
@@ -1932,6 +1955,7 @@ namespace Foxhound
                 });
                 Ui(delegate { if (loading != null) loading.CanSkip(false); });
                 if (cancelled) { Ui(delegate { BackToLauncher("Cancelled."); }); return; }
+                if(warmExit != 0 && !skippedWarm) { Ui(delegate { BackToLauncher("Preparation des pipelines en echec. Voir prepare.log."); }); return; }
                 if (prepareOnly)
                 {
                     Ui(delegate { if (loading != null) { loading.Close(); loading = null; } Application.Exit(); });
@@ -1982,12 +2006,13 @@ namespace Foxhound
                 };
                 p.OutputDataReceived += on;
                 p.ErrorDataReceived += on;
-                lock (gate) { w.WriteLine("> victory.exe " + arguments); }
+                lock (gate) { w.WriteLine("# UTC "+DateTime.UtcNow.ToString("o")+" > victory.exe " + arguments); }
                 p.Start();
                 tool = p;
                 p.BeginOutputReadLine(); p.BeginErrorReadLine();
                 p.WaitForExit();
                 tool = null;
+                lock(gate) { w.WriteLine("# UTC "+DateTime.UtcNow.ToString("o")+" exit="+p.ExitCode); }
                 return p.ExitCode;
             }
         }
@@ -2260,7 +2285,7 @@ namespace Foxhound
             {
                 g.DrawString("VI ADAPTIVE",f,ink,18,24);
                 g.DrawString("VICE CITY EDITION   /   PERFORMANCE STUDIO",sub,ink,20,65);
-                g.DrawString("LOCAL ENGINE    |    v0.6.1 PREVIEW",sub,ink,20,86);
+                g.DrawString("LOCAL ENGINE    |    v0.6.2 PREVIEW",sub,ink,20,86);
             }
         }
     }
