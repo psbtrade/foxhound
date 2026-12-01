@@ -31,13 +31,13 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: AssemblyTitle("Foxhound launcher")]
-[assembly: AssemblyProduct("Foxhound")]
+[assembly: AssemblyTitle("VI Adaptive Engine")]
+[assembly: AssemblyProduct("VI Adaptive Engine")]
 [assembly: AssemblyDescription("Settings and start for the foxhound layer")]
 [assembly: AssemblyCompany("readmet3xt-lab")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later")]
-[assembly: AssemblyVersion("0.8.2.0")]
-[assembly: AssemblyFileVersion("0.8.2.0")]
+[assembly: AssemblyVersion("0.6.0.0")]
+[assembly: AssemblyFileVersion("0.6.0.0")]
 
 namespace Foxhound
 {
@@ -921,11 +921,11 @@ namespace Foxhound
 
     static class Theme
     {
-        public static readonly Color Back = Color.FromArgb(24, 26, 31);
-        public static readonly Color Panel = Color.FromArgb(34, 37, 44);
+        public static readonly Color Back = Color.FromArgb(20, 15, 29);
+        public static readonly Color Panel = Color.FromArgb(39, 29, 51);
         public static readonly Color Text = Color.FromArgb(232, 234, 238);
         public static readonly Color Dim = Color.FromArgb(160, 166, 178);
-        public static readonly Color Accent = Color.FromArgb(232, 142, 48);
+        public static readonly Color Accent = Color.FromArgb(251, 135, 184);
         public static readonly Color Good = Color.FromArgb(120, 200, 130);
         public static readonly Font Body = Scaling.Font("Segoe UI", 9.5f);
         public static readonly Font Small = Scaling.Font("Segoe UI", 8.5f);
@@ -1068,7 +1068,7 @@ namespace Foxhound
 
         public LoadingForm()
         {
-            Text = "Foxhound";
+            Text = "VI Adaptive Engine | Vice City Edition";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false; MinimizeBox = false; ControlBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -1435,7 +1435,8 @@ namespace Foxhound
         readonly Store store = Store.Load();
         readonly Card card = Card.Detect();
         readonly string here = Path.GetDirectoryName(Application.ExecutablePath);
-        readonly TextBox gameBox, streamlineBox, cacheBox, extraBox;
+        readonly TextBox gameBox, buildBox, streamlineBox, cacheBox, extraBox;
+        SessionTrace trace;
         readonly Label status;
         readonly OptionsPanel panel;
         readonly System.Windows.Forms.Timer watch = new System.Windows.Forms.Timer();
@@ -1479,12 +1480,23 @@ namespace Foxhound
             BackColor = Theme.Back;
             AutoScaleMode = AutoScaleMode.None;
             const int w = 600, x = 28;
-            Label head = Theme.Label("Foxhound", Theme.Head, Theme.Text);
-            head.Location = new Point(x, 18);
-            Label sub = Theme.Label("Runs your own copy of the title. No game files are included.", Theme.Small, Theme.Dim);
-            sub.Location = new Point(x + 2, 56);
-            int y = 88;
-            gameBox = PathRow("Game folder", x, y, w, PickGame);
+            ViceBanner banner = new ViceBanner();
+            banner.Location = new Point(x, 14); banner.Size = new Size(w, 112);
+            Controls.Add(banner);
+            Label head = Theme.Label("BIBLIOTHEQUE / INSTALLATION", Theme.Small, Theme.Text);
+            head.Location = new Point(x, 140);
+            Label sub = Theme.Label("Importe une fois tes fichiers compatibles. Aucun jeu inclus.", Theme.Small, Theme.Dim);
+            sub.Location = new Point(x, 164);
+            int y = 190;
+            buildBox = PathRow("Build Xbox (.exe)", x, y, w, PickBuild);
+            buildBox.AllowDrop = true;
+            buildBox.DragEnter += delegate(object sender, DragEventArgs e) { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
+            buildBox.DragDrop += delegate(object sender, DragEventArgs e) { string[] f = (string[])e.Data.GetData(DataFormats.FileDrop); if (f.Length == 1) SetBuild(f[0]); };
+            y += 34;
+            gameBox = PathRow("Dossier du jeu", x, y, w, PickGame);
+            gameBox.AllowDrop = true;
+            gameBox.DragEnter += delegate(object sender, DragEventArgs e) { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
+            gameBox.DragDrop += delegate(object sender, DragEventArgs e) { string[] f = (string[])e.Data.GetData(DataFormats.FileDrop); if (f.Length == 1 && Directory.Exists(f[0])) { store.Set("game_dir_import", f[0]); store.Save(); ShowPaths(); } };
             y += 34;
             streamlineBox = PathRow("Streamline folder", x, y, w, PickStreamline);
             y += 34;
@@ -1510,7 +1522,7 @@ namespace Foxhound
             status.Font = Theme.Small; status.ForeColor = Theme.Accent;
             status.Location = new Point(x, y); status.Size = new Size(w, 34);
             y += 38;
-            Button play = Theme.Button("Play", true);
+            Button play = Theme.Button("JOUER", true);
             play.Location = new Point(x, y); play.Size = new Size(200, 40);
             Button keys = Theme.Button("Controls", false);
             keys.Location = new Point(x + 212, y + 3); keys.Width = 104;
@@ -1527,7 +1539,7 @@ namespace Foxhound
             quit.Click += delegate { Close(); };
             // Looks at the card, the monitor, the RAM and the processor, and sets the lists (after asking).
             Button recommend = Theme.Button("Recommended settings", false);
-            recommend.Location = new Point(x + w - 176, 22); recommend.Size = new Size(176, 30);
+            recommend.Location = new Point(x + w - 176, 134); recommend.Size = new Size(176, 30);
             recommend.Enter += delegate { panel.Hint.Text = "Checks this PC (graphics card and its memory, monitor resolution and refresh rate, RAM, processor threads, Windows' GPU scheduling) and proposes the settings for the highest frame rate that keeps the picture. Nothing changes before you agree."; };
             recommend.Click += delegate
             {
@@ -1567,7 +1579,8 @@ namespace Foxhound
         void ShowPaths()
         {
             string exe = store.Get("game_exe", "");
-            gameBox.Text = exe.Length > 0 ? Path.GetDirectoryName(exe) : "(not set)";
+            buildBox.Text = exe.Length > 0 ? exe : "(a selectionner)";
+            gameBox.Text = store.Get("game_dir_import", exe.Length > 0 ? Path.GetDirectoryName(exe) : "(a selectionner)");
             string sl = Settings.StreamlineDir(store);
             streamlineBox.Text = sl.Length > 0 ? sl : "(not set: no DLSS)";
             string cache = Settings.CacheDir(store);
@@ -1584,8 +1597,7 @@ namespace Foxhound
             string exe = store.Get("game_exe", "");
             if (exe.Length == 0 || !File.Exists(exe))
             {
-                MessageBox.Show(this, "Welcome.\n\nChoose the folder that holds your own copy of the title (the folder with its .exe). It is asked once.", "Foxhound", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                PickGame();
+                status.Text = "Selectionne le build Xbox et le dossier des ressources, puis JOUER.";
             }
             if (store.Get("shortcut_made", "0") != "1" && File.Exists(store.Get("game_exe", "")))
             {
@@ -1604,29 +1616,68 @@ namespace Foxhound
             if (playAtOnce && File.Exists(store.Get("game_exe", ""))) Play();
         }
 
+        void SetBuild(string path)
+        {
+            if (!File.Exists(path) || !string.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase))
+            { status.Text = "Selectionne un fichier EXE valide."; return; }
+            store.Set("game_exe", Path.GetFullPath(path)); store.Save(); ShowPaths();
+            status.Text = "Build enregistre. Le moteur verifiera sa compatibilite.";
+        }
+
+        void PickBuild()
+        {
+            using (OpenFileDialog d = new OpenFileDialog())
+            {
+                d.Filter = "Executable (*.exe)|*.exe"; d.CheckFileExists = true;
+                if (d.ShowDialog(this) == DialogResult.OK) SetBuild(d.FileName);
+            }
+        }
+
         void PickGame()
         {
-            while (true)
+            using (FolderBrowserDialog d = new FolderBrowserDialog())
             {
-                using (FolderBrowserDialog d = new FolderBrowserDialog())
+                d.Description = "Dossier complet des ressources de ta copie du jeu.";
+                d.ShowNewFolderButton = false;
+                string now = store.Get("game_dir_import", "");
+                if (Directory.Exists(now)) d.SelectedPath = now;
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                store.Set("game_dir_import", d.SelectedPath);
+                if (!File.Exists(store.Get("game_exe", "")))
                 {
-                    d.Description = "The folder that holds your own copy of the title (the folder with its .exe).";
-                    d.ShowNewFolderButton = false;
-                    string now = store.Get("game_exe", "");
-                    if (now.Length > 0) d.SelectedPath = Path.GetDirectoryName(now);
-                    if (d.ShowDialog(this) != DialogResult.OK) return;
-                    string exe = Settings.FindExecutable(d.SelectedPath);
-                    if (exe != null)
-                    {
-                        store.Set("game_exe", exe);
-                        store.Save();
-                        ShowPaths();
-                        status.Text = "";
-                        return;
-                    }
-                    if (MessageBox.Show(this, "The title's executable was not found in\n" + d.SelectedPath + "\n(nor one folder below). Choose another folder?", "Foxhound", MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning) != DialogResult.Retry) return;
+                    string found = Settings.FindExecutable(d.SelectedPath);
+                    if (found != null) { store.Set("game_exe", found); store.Set("game_dir_import", Path.GetDirectoryName(found)); }
                 }
+                store.Save(); ShowPaths(); status.Text = "Dossier enregistre.";
             }
+        }
+
+        static string HashFile(string path)
+        {
+            using (var h = System.Security.Cryptography.SHA256.Create())
+            using (var f = File.OpenRead(path))
+                return BitConverter.ToString(h.ComputeHash(f)).Replace("-", "");
+        }
+
+        string ResolveBuild()
+        {
+            string source = store.Get("game_exe", "");
+            if (!File.Exists(source)) { PickBuild(); source = store.Get("game_exe", ""); }
+            if (!File.Exists(source)) return null;
+            string folder = store.Get("game_dir_import", "");
+            if (!Directory.Exists(folder)) { PickGame(); folder = store.Get("game_dir_import", ""); }
+            if (!Directory.Exists(folder)) return null;
+            string dest = Path.Combine(Path.GetFullPath(folder), Path.GetFileName(source));
+            if (string.Equals(Path.GetFullPath(source), dest, StringComparison.OrdinalIgnoreCase)) return dest;
+            if (File.Exists(dest))
+            {
+                if (new FileInfo(source).Length == new FileInfo(dest).Length && HashFile(source) == HashFile(dest)) return dest;
+                throw new IOException("Un EXE different existe deja dans le dossier du jeu. Aucun fichier ne sera ecrase.");
+            }
+            if (MessageBox.Show(this, "Foxhound exige les ressources a cote du build. Copier cet EXE dans le dossier du jeu ?\n" + dest,
+                "Import local", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return null;
+            File.Copy(source, dest, false);
+            return dest;
         }
 
         // The folder of sl.interposer.dll: the folder given, or below it (an SDK's bin\x64).
@@ -1720,8 +1771,9 @@ namespace Foxhound
             store.Set("extra", extraBox.Text.Replace("\r", ""));
             store.Save();
             if (!File.Exists(Victory)) { status.Text = "victory.exe is not beside this launcher."; return; }
-            string exe = store.Get("game_exe", "");
-            if (exe.Length == 0 || !File.Exists(exe)) { PickGame(); exe = store.Get("game_exe", ""); if (exe.Length == 0 || !File.Exists(exe)) return; }
+            string exe;
+            try { exe = ResolveBuild(); } catch (Exception e) { status.Text = e.Message; return; }
+            if (exe == null) return;
             string memory = MemoryCheck.Warning();
             if (memory != null && MessageBox.Show(this, memory, "Foxhound", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             bool fetchD3d12 = D3d12Check.Missing(here);
@@ -1777,7 +1829,8 @@ namespace Foxhound
                 foreach (KeyValuePair<string, string> p in toolEnv)
                     if (Array.IndexOf(Settings.NotOfShaders, p.Key.ToUpperInvariant()) < 0) parts.Add(p.Key + "=" + p.Value);
                 parts.Sort(StringComparer.Ordinal);
-                string stamp = layer.Length + " " + layer.LastWriteTimeUtc.Ticks + " " + Path.GetDirectoryName(exe) + " " + string.Join(" ", parts.ToArray());
+                FileInfo title = new FileInfo(exe);
+                string stamp = layer.Length + " " + layer.LastWriteTimeUtc.Ticks + " " + title.Length + " " + title.LastWriteTimeUtc.Ticks + " " + Path.GetDirectoryName(exe) + " " + string.Join(" ", parts.ToArray());
                 string stampFile = Path.Combine(Store.Dir, "prepared.txt");
                 string before = File.Exists(stampFile) ? File.ReadAllText(stampFile) : "";
                 string prepLog = Path.Combine(Store.LogDir, "prepare.log");
@@ -1907,7 +1960,7 @@ namespace Foxhound
                 // A capture trigger left by an earlier run (the layer watches the file and does not remove it) would
                 // capture this run's first frame, and a run takes one capture: F2 then did nothing (2026-11-29).
                 try { File.Delete(Path.Combine(Settings.CaptureDir, "go")); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-                logPath = Path.Combine(Store.LogDir, "foxhound-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log");
+                logPath = Path.Combine(Store.LogDir, "foxhound-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff") + ".log");
                 log = new StreamWriter(logPath, false, new UTF8Encoding(false));
                 log.AutoFlush = true;
                 List<string> parts = new List<string>();
@@ -1932,6 +1985,7 @@ namespace Foxhound
                 p2.Start();
                 p2.BeginOutputReadLine(); p2.BeginErrorReadLine();
                 game = p2;
+                try { trace = new SessionTrace(logPath, game, card.Name, card.Gb, exe, Victory); } catch (Exception te) { lock(w) { w.WriteLine("# telemetry unavailable: " + te.Message); } }
                 SetPriority();
                 window = IntPtr.Zero;
                 watch.Start();
@@ -1945,6 +1999,7 @@ namespace Foxhound
         void BackToLauncher(string text)
         {
             watch.Stop();
+            if (trace != null) { trace.Finish(game, text); trace = null; }
             if (loading != null) { loading.Close(); loading = null; }
             if (menu != null) { menu.Close(); menu = null; }
             if (game != null) { try { game.Dispose(); } catch (Exception) { } game = null; }
@@ -1985,12 +2040,13 @@ namespace Foxhound
             {
                 int code = 0;
                 try { code = game.ExitCode; } catch (InvalidOperationException) { }
-                if (quitting) { Application.Exit(); return; }
+                if (quitting) { if (trace != null) { trace.Finish(game, "user quit"); trace = null; } Application.Exit(); return; }
                 BackToLauncher(window == IntPtr.Zero
                     ? "The title ended before its window appeared (code " + code + ")." + LastError() + " The rest is at the end of the newest log (Logs)."
                     : "The title ended (code " + code + "). Log: " + Path.GetFileName(logPath));
                 return;
             }
+            if (trace != null) trace.Tick(game);
             if (window == IntPtr.Zero)
             {
                 game.Refresh();
@@ -2071,6 +2127,7 @@ namespace Foxhound
             if (menu != null) menu.Hide();
             Process p = game;
             if (p == null) return;
+            if (trace != null) trace.Mark("user requested stop/restart");
             try
             {
                 if (!p.HasExited) { p.CloseMainWindow(); if (!p.WaitForExit(2500)) EndProcess(p); p.WaitForExit(5000); }
@@ -2083,6 +2140,123 @@ namespace Foxhound
             EndGame();
             BackToLauncher("");
             Play();
+        }
+    }
+
+
+    // Original vector artwork, no third-party game assets.
+    class ViceBanner : Panel
+    {
+        public ViceBanner() { DoubleBuffered = true; }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            Graphics g = e.Graphics;
+            if (Width < 1 || Height < 1) return;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.ScaleTransform(Width / 600f, Height / 112f);
+            using (var grad = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0,0,600,112), Color.FromArgb(34,21,66), Color.FromArgb(239,126,150), 10f))
+                g.FillRectangle(grad,0,0,600,112);
+            using (var sun = new SolidBrush(Color.FromArgb(255,195,147))) g.FillEllipse(sun,465,9,92,92);
+            using (var skyline = new SolidBrush(Color.FromArgb(60,30,70)))
+            {
+                int[] h = {22,39,26,52,34,21,44,28,37,19,45,33};
+                for(int i=0;i<h.Length;i++) g.FillRectangle(skyline,350+i*21,112-h[i],17,h[i]);
+            }
+            using (var palm = new SolidBrush(Color.FromArgb(30,18,41)))
+            using (var trunk = new Pen(palm,5))
+            {
+                g.DrawBezier(trunk,575,112,565,80,578,51,580,35);
+                for(int i=0;i<7;i++)
+                {
+                    double a = (i*37-160)*Math.PI/180;
+                    float x=580+(float)Math.Cos(a)*31, y=35+(float)Math.Sin(a)*28;
+                    g.FillPolygon(palm,new PointF[]{new PointF(580,35),new PointF((580+x)/2, (35+y)/2-7),new PointF(x,y),new PointF((580+x)/2+5,(35+y)/2+2)});
+                }
+            }
+            using (var ink = new SolidBrush(Color.White))
+            using (var f = new Font("Segoe UI", 26, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (var sub = new Font("Segoe UI", 11, FontStyle.Regular, GraphicsUnit.Pixel))
+            {
+                g.DrawString("VI ADAPTIVE",f,ink,18,24);
+                g.DrawString("VICE CITY EDITION   /   PERFORMANCE STUDIO",sub,ink,20,65);
+                g.DrawString("LOCAL ENGINE    |    v0.6 PREVIEW",sub,ink,20,86);
+            }
+        }
+    }
+
+    // Sample at most once per 2 seconds; flush each sample so a hard reset leaves useful history.
+    // No frame captures, memory dumps, uploads, credentials or automatic killing of the game.
+    sealed class SessionTrace
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        class Memory
+        {
+            public uint Length=64, Load;
+            public ulong TotalPhys, AvailPhys, TotalPageFile, AvailPageFile, TotalVirtual, AvailVirtual, AvailExtended;
+        }
+        [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx([In,Out] Memory m);
+        readonly string file, events;
+        readonly Stopwatch clock = Stopwatch.StartNew();
+        long lastMs=-2000;
+        double lastCpu=-1;
+        double peakCommit, lowRam=double.MaxValue, peakPrivate;
+        int samples, pressureSamples;
+        bool finished;
+        const double MiB=1048576.0;
+        static string N(double n) { return n.ToString("0.0", CultureInfo.InvariantCulture); }
+
+        public SessionTrace(string logPath, Process p, string gpu, double vram, string exe, string engine)
+        {
+            file=Path.ChangeExtension(logPath,"telemetry.csv");
+            events=Path.ChangeExtension(logPath,"session.txt");
+            File.WriteAllText(file,"utc,elapsed_ms,ram_free_mib,ram_total_mib,commit_used_mib,commit_limit_mib,commit_pct,process_working_mib,process_private_mib,process_cpu_pct,threads,handles,pressure\n");
+            Mark("START pid="+p.Id+" gpu="+gpu+" dedicated_vram_gib="+N(vram)+" logical_cpu="+Environment.ProcessorCount+" os="+Environment.OSVersion.Version+" engine_version="+FileVersionInfo.GetVersionInfo(engine).FileVersion);
+            Mark("Build bytes="+new FileInfo(exe).Length+" engine bytes="+new FileInfo(engine).Length+" engine modified UTC="+File.GetLastWriteTimeUtc(engine).ToString("o"));
+            try { Mark("Game drive free MiB="+N(new DriveInfo(Path.GetPathRoot(exe)).AvailableFreeSpace/MiB)); } catch (Exception) {}
+            Tick(p);
+        }
+        public void Mark(string message)
+        {
+            try { File.AppendAllText(events,DateTime.UtcNow.ToString("o")+" "+message.Replace("\r"," ").Replace("\n"," ")+"\n"); } catch (Exception) {}
+        }
+        public void Tick(Process p)
+        {
+            if (finished || p==null) return;
+            long now=clock.ElapsedMilliseconds, delta=now-lastMs;
+            if (delta<2000) return;
+            lastMs=now;
+            try
+            {
+                Memory m=new Memory();
+                if(!GlobalMemoryStatusEx(m)) return;
+                p.Refresh();
+                double cpu=p.TotalProcessorTime.TotalMilliseconds;
+                string cpuPct=lastCpu<0?"":N(Math.Max(0,Math.Min(100,(cpu-lastCpu)/delta/Environment.ProcessorCount*100)));
+                lastCpu=cpu;
+                double used=(m.TotalPageFile-m.AvailPageFile)/MiB, cap=m.TotalPageFile/MiB;
+                double pct=cap>0?used/cap*100:0, free=m.AvailPhys/MiB, priv=p.PrivateMemorySize64/MiB;
+                string pressure=pct>=95 || free<1024?"critical":pct>=85 || free<3072?"high":"normal";
+                peakCommit=Math.Max(peakCommit,pct); lowRam=Math.Min(lowRam,free); peakPrivate=Math.Max(peakPrivate,priv);
+                samples++; if(pressure!="normal") pressureSamples++;
+                string line=string.Join(",",new string[]{DateTime.UtcNow.ToString("o"),now.ToString(CultureInfo.InvariantCulture),N(free),N(m.TotalPhys/MiB),N(used),N(cap),N(pct),N(p.WorkingSet64/MiB),N(priv),cpuPct,p.Threads.Count.ToString(CultureInfo.InvariantCulture),p.HandleCount.ToString(CultureInfo.InvariantCulture),pressure});
+                File.AppendAllText(file,line+"\n");
+                if (pressure=="critical" && pressureSamples%5==1) Mark("CRITICAL memory pressure; reduce background load before next session.");
+            }
+            catch (Exception e) { Mark("Sample unavailable: "+e.GetType().Name); }
+        }
+        public void Finish(Process p,string reason)
+        {
+            if(finished) return; finished=true;
+            string code="unknown";
+            try { if(p!=null && p.HasExited) { p.WaitForExit(); code=p.ExitCode+" (0x"+unchecked((uint)p.ExitCode).ToString("X8")+")"; } } catch(Exception) {}
+            Mark("END elapsed_ms="+clock.ElapsedMilliseconds+" exit="+code+" reason="+reason);
+            Mark("SUMMARY samples="+samples+" pressure_samples="+pressureSamples+" peak_commit_pct="+N(peakCommit)+" lowest_ram_free_mib="+(samples>0?N(lowRam):"unknown")+" peak_private_mib="+N(peakPrivate));
+            if(samples>0 && (peakCommit>=85 || lowRam<3072)) Mark("NEXT RUN: keep system-managed pagefile; close other applications; test Series S/1080p with Frame Generation off; compare logs.");
+        }
+        public static void LauncherFault(object error)
+        {
+            try { Directory.CreateDirectory(Store.LogDir); File.AppendAllText(Path.Combine(Store.LogDir,"launcher-errors.log"),DateTime.UtcNow.ToString("o")+" "+Convert.ToString(error)+"\n"); } catch(Exception) {}
         }
     }
 
@@ -2102,6 +2276,8 @@ namespace Foxhound
                     MessageBox.Show("Foxhound is running already (press F1 in the game for its settings).", "Foxhound", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
+                Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e) { SessionTrace.LauncherFault(e.Exception); };
+                AppDomain.CurrentDomain.UnhandledException += delegate(object sender, UnhandledExceptionEventArgs e) { SessionTrace.LauncherFault(e.ExceptionObject); };
                 Application.Run(new MainForm(args));
             }
         }
