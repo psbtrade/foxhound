@@ -173,9 +173,62 @@ pub(crate) fn prefetch_limit(bytes: u64, pressure: bool, critical: bool, limited
     }
 }
 
+// Optional frame-time feedback for speculative texture passes only.
+// Three busy seconds enter, five calm seconds recover; never change required work.
+static ADAPTIVE_ACTIVE: AtomicBool = AtomicBool::new(false);
+static ADAPTIVE_SCORE: std::sync::Mutex<(u8, u8)> = std::sync::Mutex::new((0, 0));
+
+fn adaptive_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("VICTORY_ADAPTIVE_STREAMING").as_deref() == Ok("1"))
+}
+
+fn adaptive_step(active: bool, counts: &mut (u8, u8), busy: bool, calm: bool) -> bool {
+    if busy {
+        counts.0 = counts.0.saturating_add(1).min(3);
+        counts.1 = 0;
+    } else if calm {
+        counts.0 = 0;
+        counts.1 = counts.1.saturating_add(1).min(5);
+    } else {
+        *counts = (0, 0);
+    }
+    if active { counts.1 < 5 } else { counts.0 >= 3 }
+}
+
+pub(crate) fn observe_frame_load(frame_ms: f64, cpu_ms: f64, texture_ms: f64) {
+    if !adaptive_enabled() { return; }
+    let busy = frame_ms > 38.0 && cpu_ms > 24.0 && texture_ms > 3.0;
+    let calm = frame_ms <= 35.0 || cpu_ms <= 20.0 || texture_ms <= 2.0;
+    let previous = ADAPTIVE_ACTIVE.load(Ordering::Relaxed);
+    let mut counts = ADAPTIVE_SCORE.lock().unwrap_or_else(|e| e.into_inner());
+    let active = adaptive_step(previous, &mut counts, busy, calm);
+    if active != previous {
+        ADAPTIVE_ACTIVE.store(active, Ordering::Relaxed);
+        tracing::info!(active, frame_ms, cpu_ms, texture_ms, "adaptive streaming: speculative time cap state");
+    }
+}
+
+pub(crate) fn adaptive_texture_cap(cap: u64, due: usize, catchup: bool) -> u64 {
+    // Let large queues recover without extra throttling, and never raise a configured cap.
+    if !catchup && due < 1024 && ADAPTIVE_ACTIVE.load(Ordering::Relaxed) {
+        cap.min(6)
+    } else { cap }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adaptive_streaming_has_hysteresis() {
+        let mut counts = (0, 0);
+        assert!(!adaptive_step(false, &mut counts, true, false));
+        assert!(!adaptive_step(false, &mut counts, true, false));
+        assert!(adaptive_step(false, &mut counts, true, false));
+        for _ in 0..4 { assert!(adaptive_step(true, &mut counts, false, true)); }
+        assert!(!adaptive_step(true, &mut counts, false, true));
+    }
 
     #[test]
     fn bake_and_lookahead_leave_room_for_live_game_allocations() {
