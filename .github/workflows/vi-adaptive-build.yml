@@ -1,6 +1,12 @@
 name: VI Adaptive - Windows x64
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'launcher/**'
+      - 'scripts/build-launcher.ps1'
+      - '.github/workflows/vi-adaptive-build.yml'
   push:
     branches:
       - 'vi-adaptive/**'
