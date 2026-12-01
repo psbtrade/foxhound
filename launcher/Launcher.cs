@@ -961,7 +961,7 @@ namespace Foxhound
                     using(var pen=new Pen(Focused?Theme.Accent:Color.FromArgb(58,53,75))) e.Graphics.DrawPath(pen,shape);
                 }
             }
-            TextRenderer.DrawText(e.Graphics,Text,Font,bounds,!Enabled?Theme.Dim:primary?Color.FromArgb(30,18,34):Theme.Text,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(e.Graphics,Text,Font,bounds,!Enabled?Theme.Dim:primary?Color.FromArgb(30,18,34):ForeColor,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
             if(Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(e.Graphics,Rectangle.Inflate(bounds,-4,-4));
         }
         static System.Drawing.Drawing2D.GraphicsPath Round(Rectangle r,int rad) {
@@ -980,7 +980,7 @@ namespace Foxhound
         public static readonly Color Good = Color.FromArgb(120, 200, 130);
         public static readonly Font Body = Scaling.Font("Segoe UI", 9.5f);
         public static readonly Font Small = Scaling.Font("Segoe UI", 8.5f);
-        public static readonly Font Head = Scaling.Font("Segoe UI Semibold", 17f);
+        public static readonly Font Head = Scaling.Font("Segoe UI Semibold", 20f);
 
         public static Button Button(string text, bool accent)
         {
@@ -2353,39 +2353,37 @@ namespace Foxhound
             Graphics g = e.Graphics;
             if (Width < 1 || Height < 1) return;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            g.ScaleTransform(Width / 600f, Height / 112f);
-            using (var grad = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0,0,600,112), Color.FromArgb(34,21,66), Color.FromArgb(239,126,150), 10f))
-                g.FillRectangle(grad,0,0,600,112);
-            using (var sun = new SolidBrush(Color.FromArgb(255,195,147))) g.FillEllipse(sun,465,9,92,92);
-            using (var skyline = new SolidBrush(Color.FromArgb(60,30,70)))
-            {
-                int[] h = {22,39,26,52,34,21,44,28,37,19,45,33};
-                for(int i=0;i<h.Length;i++) g.FillRectangle(skyline,350+i*21,112-h[i],17,h[i]);
+            g.ScaleTransform(Width / 806f, Height / 266f);
+            using(var sky=new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0,0,806,266),Color.FromArgb(24,22,58),Color.FromArgb(240,118,136),78f))g.FillRectangle(sky,0,0,806,266);
+            using(var sun=new SolidBrush(Color.FromArgb(255,201,146)))g.FillEllipse(sun,550,22,148,148);
+            using(var sea=new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0,177,806,89),Color.FromArgb(127,63,103),Color.FromArgb(28,30,61),90f))g.FillRectangle(sea,0,177,806,89);
+            using(var water=new Pen(Color.FromArgb(85,255,194,163),1f)){
+                for(int i=0;i<9;i++){float y=180+i*9;g.DrawLine(water,470-i*17,y,755+i*4,y);}
             }
-            using (var palm = new SolidBrush(Color.FromArgb(30,18,41)))
-            using (var trunk = new Pen(palm,5))
-            {
-                g.DrawBezier(trunk,575,112,565,80,578,51,580,35);
-                for(int i=0;i<7;i++)
-                {
-                    double a = (i*37-160)*Math.PI/180;
-                    float x=580+(float)Math.Cos(a)*31, y=35+(float)Math.Sin(a)*28;
-                    g.FillPolygon(palm,new PointF[]{new PointF(580,35),new PointF((580+x)/2, (35+y)/2-7),new PointF(x,y),new PointF((580+x)/2+5,(35+y)/2+2)});
-                }
+            int[] heights={30,59,45,79,63,36,95,51,70,43,82,28,57,38,64};
+            using(var buildings=new SolidBrush(Color.FromArgb(64,36,75)))using(var windows=new SolidBrush(Color.FromArgb(100,246,170,143))){
+                for(int i=0;i<heights.Length;i++){int x=360+i*29,h=heights[i];g.FillRectangle(buildings,x,177-h,22,h);for(int wy=184-h;wy<170;wy+=12){g.FillRectangle(windows,x+5,wy,3,4);g.FillRectangle(windows,x+13,wy,3,4);}}
             }
-            if(artwork!=null) {
-                float scale=Math.Max(600f/artwork.Width,112f/artwork.Height);
-                float iw=artwork.Width*scale, ih=artwork.Height*scale;
-                g.DrawImage(artwork,(600-iw)/2,(112-ih)/2,iw,ih);
-                using(var shade=new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0,0,600,112),Color.FromArgb(230,20,12,35),Color.FromArgb(35,20,12,35),0f)) g.FillRectangle(shade,0,0,600,112);
+            using(var foreground=new SolidBrush(Color.FromArgb(23,21,39)))g.FillPolygon(foreground,new Point[]{new Point(0,232),new Point(300,225),new Point(525,244),new Point(806,219),new Point(806,266),new Point(0,266)});
+            Palm(g,752,250,697,68,1.25f);Palm(g,794,250,780,116,.85f);Palm(g,385,244,406,135,.62f);
+            if(artwork!=null){
+                float scale=Math.Max(806f/artwork.Width,266f/artwork.Height);
+                float iw=artwork.Width*scale,ih=artwork.Height*scale;
+                g.DrawImage(artwork,(806-iw)/2,(266-ih)/2,iw,ih);
             }
-            using (var ink = new SolidBrush(Color.White))
-            using (var f = new Font("Segoe UI", 26, FontStyle.Bold, GraphicsUnit.Pixel))
-            using (var sub = new Font("Segoe UI", 11, FontStyle.Regular, GraphicsUnit.Pixel))
-            {
-                g.DrawString("VI ADAPTIVE",f,ink,18,24);
-                g.DrawString("VICE CITY EDITION   /   PERFORMANCE STUDIO",sub,ink,20,65);
-                g.DrawString("LOCAL ENGINE    |    v0.9 PREVIEW",sub,ink,20,86);
+            using(var shade=new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0,0,806,266),Color.FromArgb(248,17,14,30),Color.FromArgb(8,17,14,30),0f))g.FillRectangle(shade,0,0,806,266);
+            using(var white=new SolidBrush(Color.White))using(var pink=new SolidBrush(Color.FromArgb(255,155,201)))using(var f=new Font("Segoe UI",39,FontStyle.Bold,GraphicsUnit.Pixel))using(var small=new Font("Segoe UI",12,FontStyle.Regular,GraphicsUnit.Pixel))using(var sub=new Font("Segoe UI",16,FontStyle.Regular,GraphicsUnit.Pixel)){
+                g.DrawString("V I C E   C I T Y   E D I T I O N",small,pink,29,30);
+                g.DrawString("VI ADAPTIVE",f,white,25,66);
+                g.DrawString("PERFORMANCE ENGINE",sub,white,29,124);
+                g.DrawString("Shaders  /  Streaming  /  Live diagnostics",small,white,29,166);
+                g.DrawString("LOCAL ENGINE    |    v0.9 PREVIEW",small,pink,29,230);
+            }
+        }
+        static void Palm(Graphics g,float bx,float by,float tx,float ty,float scale){
+            using(var palm=new SolidBrush(Color.FromArgb(23,21,39)))using(var trunk=new Pen(palm,7*scale)){
+                g.DrawBezier(trunk,bx,by,bx-16*scale,by-65*scale,tx+18*scale,ty+45*scale,tx,ty);
+                for(int i=0;i<8;i++){double a=(i*35-170)*Math.PI/180;float x=tx+(float)Math.Cos(a)*53*scale,y=ty+(float)Math.Sin(a)*41*scale;g.FillPolygon(palm,new PointF[]{new PointF(tx,ty),new PointF((tx+x)/2,(ty+y)/2-12*scale),new PointF(x,y),new PointF((tx+x)/2+4*scale,(ty+y)/2+4*scale)});}
             }
         }
     }
