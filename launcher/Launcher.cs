@@ -36,8 +36,8 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Settings and start for the foxhound layer")]
 [assembly: AssemblyCompany("readmet3xt-lab")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later")]
-[assembly: AssemblyVersion("0.6.2.0")]
-[assembly: AssemblyFileVersion("0.6.2.0")]
+[assembly: AssemblyVersion("0.7.0.0")]
+[assembly: AssemblyFileVersion("0.7.0.0")]
 
 namespace Foxhound
 {
@@ -1375,13 +1375,17 @@ namespace Foxhound
     class MenuForm : ScaledForm
     {
         readonly OptionsPanel panel;
-        readonly Label waiting;
+        readonly Label waiting, liveLabel;
+        readonly ComboBox area;
+        readonly LiveSceneMetrics live;
+        readonly System.Windows.Forms.Timer liveTimer = new System.Windows.Forms.Timer();
         public event Action Back, Restart, Quit;
         public event Action<Opt> Changed;
 
-        public MenuForm(Store store, Card card)
+        public MenuForm(Store store, Card card, LiveSceneMetrics live)
         {
-            Text = "Foxhound settings";
+            this.live = live;
+            Text = "VI Adaptive | Live Studio";
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false; TopMost = true; KeyPreview = true;
             StartPosition = FormStartPosition.Manual;
@@ -1389,18 +1393,18 @@ namespace Foxhound
             AutoScaleMode = AutoScaleMode.None;
             ClientSize = new Size(680, 520);
             Padding = new Padding(1);
-            Label head = Theme.Label("Settings", Theme.Head, Theme.Text);
+            Label head = Theme.Label("VI LIVE STUDIO", Theme.Head, Theme.Text);
             head.Location = new Point(28, 20);
             Label note = Theme.Label("F1 or Esc: back to the game. The game keeps running behind this menu.", Theme.Small, Theme.Dim);
             note.Location = new Point(30, 58);
             panel = new OptionsPanel(store, card, true, 624);
-            panel.Location = new Point(28, 88);
+            panel.Location = new Point(28, 252);
             panel.Changed += delegate(Opt o) { Count(); if (Changed != null) Changed(o); };
             waiting = Theme.Label("", Theme.Small, Theme.Accent);
-            waiting.Location = new Point(30, 88 + panel.Height + 2);
+            waiting.Location = new Point(30, 252 + panel.Height + 2);
             Label other = Theme.Label("Game folder, Streamline folder and further switches: in the launcher window, after quitting.", Theme.Small, Theme.Dim);
-            other.Location = new Point(30, 88 + panel.Height + 22);
-            int by = 88 + panel.Height + 52;
+            other.Location = new Point(30, 252 + panel.Height + 22);
+            int by = 252 + panel.Height + 52;
             Button back = Theme.Button("Back to the game", true);
             back.Location = new Point(28, by); back.Width = 160;
             Button keys = Theme.Button("Controls", false);
@@ -1419,7 +1423,27 @@ namespace Foxhound
             {
                 if (Ask("Quit the game?\n\nProgress since the title's last save is lost.") && Quit != null) Quit();
             };
-            Controls.AddRange(new Control[] { head, note, panel, waiting, other, back, keys, restart, quit });
+            liveLabel = new Label();
+            liveLabel.Location=new Point(28,88); liveLabel.Size=new Size(624,100);
+            liveLabel.Font=Theme.Body; liveLabel.ForeColor=Theme.Text; liveLabel.BackColor=Theme.Panel;
+            liveLabel.Text="En attente des mesures du moteur...";
+            area=new ComboBox(); area.DropDownStyle=ComboBoxStyle.DropDownList; area.Font=Theme.Body;
+            area.Location=new Point(28,200); area.Size=new Size(188,30);
+            area.Items.AddRange(LiveSceneMetrics.Areas);
+            area.SelectedIndex=0;
+            if(live!=null) area.SelectedItem=live.Area;
+            area.SelectedIndexChanged+=delegate { if(live!=null && area.SelectedItem!=null) live.SelectArea(area.SelectedItem.ToString()); };
+            Button mark=Theme.Button("Signaler un defaut",false);
+            mark.Location=new Point(228,196); mark.Width=174;
+            mark.Click+=delegate { if(live!=null) live.MarkIssue(); };
+            Button learn=Theme.Button("Bilan de zone",false);
+            learn.Location=new Point(414,196); learn.Width=238;
+            learn.Click+=delegate { if(live!=null) MessageBox.Show(this,live.AreaSummary(),"Zone / mesures cumulees",MessageBoxButtons.OK,MessageBoxIcon.Information); };
+            liveTimer.Interval=1000;
+            liveTimer.Tick+=delegate { liveLabel.Text=live==null?"Telemetrie non disponible":live.Display(); };
+            VisibleChanged+=delegate { if(Visible){ liveLabel.Text=live==null?"Telemetrie non disponible":live.Display(); liveTimer.Start(); } else liveTimer.Stop(); };
+            FormClosed+=delegate { liveTimer.Dispose(); };
+            Controls.AddRange(new Control[] { head, note, panel, waiting, other, back, keys, restart, quit,liveLabel,area,mark,learn });
             ClientSize = new Size(680, by + 34 + 26);
             KeyDown += delegate(object sender, KeyEventArgs e) { if ((e.KeyCode == Keys.Escape || e.KeyCode == Keys.F1) && Back != null) Back(); };
             Paint += delegate(object sender, PaintEventArgs e)
@@ -1450,6 +1474,7 @@ namespace Foxhound
         readonly string here = Path.GetDirectoryName(Application.ExecutablePath);
         readonly TextBox gameBox, buildBox, streamlineBox, cacheBox, extraBox;
         SessionTrace trace;
+        LiveSceneMetrics scene;
         readonly Label status;
         readonly OptionsPanel panel;
         readonly System.Windows.Forms.Timer watch = new System.Windows.Forms.Timer();
@@ -1604,7 +1629,7 @@ namespace Foxhound
                         using (FileStream f = new FileStream(temporary, FileMode.CreateNew))
                         using (var z = new System.IO.Compression.ZipArchive(f, System.IO.Compression.ZipArchiveMode.Create))
                         {
-                            string[] inputs = { latest, latest==null?null:Path.ChangeExtension(latest,"telemetry.csv"), latest==null?null:Path.ChangeExtension(latest,"session.txt"), latest==null?null:Path.ChangeExtension(latest,"gpu.csv"), Path.Combine(Store.LogDir,"prepare.log"), Path.Combine(Store.LogDir,"launcher-errors.log"), Path.Combine(Store.LogDir,"get-d3d12.log") };
+                            string[] inputs = { latest, latest==null?null:Path.ChangeExtension(latest,"telemetry.csv"), latest==null?null:Path.ChangeExtension(latest,"session.txt"), latest==null?null:Path.ChangeExtension(latest,"gpu.csv"), latest==null?null:Path.ChangeExtension(latest,"zones.csv"), Path.Combine(Store.LogDir,"prepare.log"), Path.Combine(Store.LogDir,"launcher-errors.log"), Path.Combine(Store.LogDir,"get-d3d12.log") };
                             foreach(string input in inputs)
                             {
                                 if(string.IsNullOrEmpty(input) || !File.Exists(input)) continue;
@@ -2039,7 +2064,7 @@ namespace Foxhound
                 // The last 8 logs are kept.
                 string[] old = Directory.GetFiles(Store.LogDir, "foxhound-*.log");
                 Array.Sort(old, StringComparer.Ordinal);
-                for (int n = 0; n < old.Length - 7; n++) { try { File.Delete(old[n]); foreach(string ext in new string[]{"telemetry.csv","session.txt","gpu.csv"}) File.Delete(Path.ChangeExtension(old[n],ext)); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+                for (int n = 0; n < old.Length - 7; n++) { try { File.Delete(old[n]); foreach(string ext in new string[]{"telemetry.csv","session.txt","gpu.csv","zones.csv"}) File.Delete(Path.ChangeExtension(old[n],ext)); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
                 // A capture trigger left by an earlier run (the layer watches the file and does not remove it) would
                 // capture this run's first frame, and a run takes one capture: F2 then did nothing (2026-11-29).
                 try { File.Delete(Path.Combine(Settings.CaptureDir, "go")); } catch (IOException) { } catch (UnauthorizedAccessException) { }
@@ -2054,6 +2079,8 @@ namespace Foxhound
                 Process p2 = new Process();
                 p2.StartInfo = Info(Victory, "run \"" + exe + "\" --console " + console + " --execute", here, env);
                 StreamWriter w = log;
+                LiveSceneMetrics currentScene = new LiveSceneMetrics(logPath);
+                scene = currentScene;
                 DataReceivedEventHandler on = delegate(object sender, DataReceivedEventArgs e)
                 {
                     if (e.Data == null) return;
@@ -2063,6 +2090,7 @@ namespace Foxhound
                         Ui(delegate { GameKey(key); });
                     }
                     lock (w) { try { w.WriteLine(e.Data); } catch (ObjectDisposedException) { } }
+                    currentScene.Observe(e.Data);
                 };
                 p2.OutputDataReceived += on;
                 p2.ErrorDataReceived += on;
@@ -2085,6 +2113,7 @@ namespace Foxhound
         {
             watch.Stop();
             if (trace != null) { trace.Finish(game, text); trace = null; }
+            if(scene!=null) { scene.Flush(); scene=null; }
             if (loading != null) { loading.Close(); loading = null; }
             if (menu != null) { menu.Close(); menu = null; }
             if (game != null) { try { game.Dispose(); } catch (Exception) { } game = null; }
@@ -2125,13 +2154,14 @@ namespace Foxhound
             {
                 int code = 0;
                 try { code = game.ExitCode; } catch (InvalidOperationException) { }
-                if (quitting) { if (trace != null) { trace.Finish(game, "user quit"); trace = null; } Application.Exit(); return; }
+                if (quitting) { if (trace != null) { trace.Finish(game, "user quit"); trace = null; } if(scene!=null) scene.Flush(); Application.Exit(); return; }
                 BackToLauncher(window == IntPtr.Zero
                     ? "The title ended before its window appeared (code " + code + ")." + LastError() + " The rest is at the end of the newest log (Logs)."
                     : "The title ended (code " + code + "). Log: " + Path.GetFileName(logPath));
                 return;
             }
             if (trace != null) trace.Tick(game);
+            if (scene != null && trace != null) scene.SetMemory(trace.MemorySummary);
             if (window == IntPtr.Zero)
             {
                 game.Refresh();
@@ -2179,7 +2209,7 @@ namespace Foxhound
         {
             if (menu == null)
             {
-                menu = new MenuForm(store, card);
+                menu = new MenuForm(store, card, scene);
                 menu.Back += CloseMenu;
                 menu.Changed += delegate(Opt o)
                 {
@@ -2285,7 +2315,7 @@ namespace Foxhound
             {
                 g.DrawString("VI ADAPTIVE",f,ink,18,24);
                 g.DrawString("VICE CITY EDITION   /   PERFORMANCE STUDIO",sub,ink,20,65);
-                g.DrawString("LOCAL ENGINE    |    v0.6.2 PREVIEW",sub,ink,20,86);
+                g.DrawString("LOCAL ENGINE    |    v0.7 PREVIEW",sub,ink,20,86);
             }
         }
     }
@@ -2312,6 +2342,7 @@ namespace Foxhound
         bool finished;
         const double MiB=1048576.0;
         static string N(double n) { return n.ToString("0.0", CultureInfo.InvariantCulture); }
+        public string MemorySummary { get; private set; }
 
         public SessionTrace(string logPath, Process p, string gpu, double vram, string exe, string engine)
         {
@@ -2373,6 +2404,7 @@ namespace Foxhound
                 string pressure=pct>=95 || free<1024?"critical":pct>=85 || free<3072?"high":"normal";
                 peakCommit=Math.Max(peakCommit,pct); lowRam=Math.Min(lowRam,free); peakPrivate=Math.Max(peakPrivate,priv);
                 samples++; if(pressure!="normal") pressureSamples++;
+                MemorySummary="RAM libre "+N(free/1024)+" GiB | Commit "+N(pct)+"% | CPU "+cpuPct+"% | "+pressure;
                 string line=string.Join(",",new string[]{DateTime.UtcNow.ToString("o"),now.ToString(CultureInfo.InvariantCulture),N(free),N(m.TotalPhys/MiB),N(used),N(cap),N(pct),N(p.WorkingSet64/MiB),N(priv),cpuPct,p.Threads.Count.ToString(CultureInfo.InvariantCulture),p.HandleCount.ToString(CultureInfo.InvariantCulture),pressure});
                 File.AppendAllText(file,line+"\n");
                 if (pressure=="critical" && pressureSamples%5==1) Mark("CRITICAL memory pressure; reduce background load before next session.");
@@ -2391,6 +2423,111 @@ namespace Foxhound
         public static void LauncherFault(object error)
         {
             try { Directory.CreateDirectory(Store.LogDir); File.AppendAllText(Path.Combine(Store.LogDir,"launcher-errors.log"),DateTime.UtcNow.ToString("o")+" "+Convert.ToString(error)+"\n"); } catch(Exception) {}
+        }
+    }
+
+
+    // Manually labelled areas. Metrics are observations, not game coordinates.
+    // Persistent summaries retain only numeric statistics and a fixed area name.
+    sealed class LiveSceneMetrics
+    {
+        public static readonly string[] Areas={"Non classe","Ville dense","Route / autoroute","Campagne","Plage / eau","Interieur","Cinématique"};
+        static readonly Regex Frame=new Regex(@"frame times: (\d+) frames, median ([\d.]+) ms, p95 ([\d.]+), p99 ([\d.]+), longest ([\d.]+); (\d+) over 50 ms, (\d+) over 100 ms",RegexOptions.CultureInvariant);
+        static readonly Regex Metric=new Regex(@"adaptive metrics: fps=([\d.]+) cpu_ms=([\d.]+) gpu_wait_ms=([\d.]+) copy_ms=([\d.]+) texture_ms=([\d.]+) draws=(\d+) queued=(\d+) vram_used_mib=(\d+) vram_budget_mib=(\d+) pressure=([01])",RegexOptions.CultureInvariant);
+        sealed class Stat { public long Count,Frames,Over50,Over100; public double FpsSum,P95Sum,Worst; }
+        readonly object gate=new object();
+        readonly string file, history;
+        readonly Dictionary<string,Stat> stats=new Dictionary<string,Stat>();
+        string area=Areas[0], memory="", fault="", latest="";
+        double p95,p99,worst;
+        long frames,over50,over100;
+        bool hasFrame;
+        DateTime frameAt,updated;
+        int sinceSave;
+        public LiveSceneMetrics(string logPath)
+        {
+            file=Path.ChangeExtension(logPath,"zones.csv");
+            history=Path.Combine(Store.Dir,"zone-history-v1.tsv");
+            foreach(string a in Areas) stats[a]=new Stat();
+            try {
+                File.WriteAllText(file,"utc,area,fps,cpu_ms,gpu_wait_ms,copy_ms,texture_ms,draws,queued,vram_used_mib,vram_budget_mib,pressure,p95_ms,p99_ms,worst_ms,over50,over100,marker\n");
+                if(File.Exists(history)) foreach(string line in File.ReadAllLines(history)) {
+                    string[] v=line.Split('\t');
+                    if(v.Length!=8 || !stats.ContainsKey(v[0])) continue;
+                    Stat st=stats[v[0]];
+                    long.TryParse(v[1],out st.Count); long.TryParse(v[2],out st.Frames);
+                    long.TryParse(v[3],out st.Over50); long.TryParse(v[4],out st.Over100);
+                    double.TryParse(v[5],NumberStyles.Float,CultureInfo.InvariantCulture,out st.FpsSum);
+                    double.TryParse(v[6],NumberStyles.Float,CultureInfo.InvariantCulture,out st.P95Sum);
+                    double.TryParse(v[7],NumberStyles.Float,CultureInfo.InvariantCulture,out st.Worst);
+                }
+            } catch(Exception) {}
+        }
+        static double Num(string s) { double n; return double.TryParse(s,NumberStyles.Float,CultureInfo.InvariantCulture,out n)?n:0; }
+        static string N(double n) { return n.ToString("0.0",CultureInfo.InvariantCulture); }
+        public string Area { get { lock(gate) return area; } }
+        public void SetMemory(string value) { lock(gate) memory=value??""; }
+        void Append(string row) { try { File.AppendAllText(file,row+"\n"); } catch(Exception) {} }
+        public void SelectArea(string value) { lock(gate) { if(!stats.ContainsKey(value)) return; area=value; hasFrame=false; Append(DateTime.UtcNow.ToString("o")+","+area+new string(',',16)+"zone_changed"); } }
+        public void MarkIssue() { lock(gate) { Append(DateTime.UtcNow.ToString("o")+","+area+new string(',',16)+"user_visual_or_stutter_issue"); fault="Defaut signale a "+DateTime.Now.ToString("HH:mm:ss"); } }
+        void Save()
+        {
+            try {
+                var lines=new List<string>();
+                foreach(var kv in stats) {
+                    var t=kv.Value;
+                    lines.Add(string.Join("\t",new string[]{kv.Key,t.Count.ToString(CultureInfo.InvariantCulture),t.Frames.ToString(CultureInfo.InvariantCulture),t.Over50.ToString(CultureInfo.InvariantCulture),t.Over100.ToString(CultureInfo.InvariantCulture),t.FpsSum.ToString("R",CultureInfo.InvariantCulture),t.P95Sum.ToString("R",CultureInfo.InvariantCulture),t.Worst.ToString("R",CultureInfo.InvariantCulture)}));
+                }
+                string tmp=history+".tmp";
+                File.WriteAllLines(tmp,lines.ToArray());
+                if(File.Exists(history)) File.Replace(tmp,history,null); else File.Move(tmp,history);
+            } catch(Exception) {}
+        }
+        public void Flush() { lock(gate) Save(); }
+        public void Observe(string line)
+        {
+            if(line.IndexOf("frame times:",StringComparison.Ordinal)<0 && line.IndexOf("adaptive metrics:",StringComparison.Ordinal)<0) {
+                if(line.IndexOf("host memory pressure:",StringComparison.Ordinal)>=0 || line.IndexOf("host GPU failure",StringComparison.Ordinal)>=0 || line.IndexOf("shader does not translate",StringComparison.Ordinal)>=0) lock(gate) fault="Alerte moteur: "+(line.IndexOf("host GPU failure",StringComparison.Ordinal)>=0?"GPU":line.IndexOf("shader does not translate",StringComparison.Ordinal)>=0?"shader non traduit":"pression memoire");
+                return;
+            }
+            lock(gate) {
+                Match f=Frame.Match(line);
+                if(f.Success) {
+                    frames=(long)Num(f.Groups[1].Value); p95=Num(f.Groups[3].Value); p99=Num(f.Groups[4].Value); worst=Num(f.Groups[5].Value);
+                    over50=(long)Num(f.Groups[6].Value); over100=(long)Num(f.Groups[7].Value);
+                    frameAt=DateTime.UtcNow; hasFrame=true; return;
+                }
+                Match m=Metric.Match(line);
+                if(!m.Success) return;
+                updated=DateTime.UtcNow;
+                string[] values=new string[10];
+                for(int i=0;i<10;i++) values[i]=m.Groups[i+1].Value;
+                latest="FPS rendus "+values[0]+" | CPU soumission "+values[1]+" ms | Attente GPU "+values[2]+" ms\nVRAM "+values[7]+"/"+values[8]+" MiB | Textures en file "+values[6]+" | Draws "+values[5];
+                if(!hasFrame || (updated-frameAt).TotalSeconds>3) return;
+                hasFrame=false;
+                Stat t=stats[area];
+                t.Count++; t.Frames+=frames; t.Over50+=over50; t.Over100+=over100;
+                t.FpsSum+=Num(values[0]); t.P95Sum+=p95; t.Worst=Math.Max(t.Worst,worst);
+                Append(updated.ToString("o")+","+area+","+string.Join(",",values)+","+N(p95)+","+N(p99)+","+N(worst)+","+over50+","+over100+",");
+                if(++sinceSave>=15) { sinceSave=0; Save(); }
+            }
+        }
+        public string Display()
+        {
+            lock(gate) {
+                string v=latest.Length==0?"En attente des mesures du moteur":latest;
+                if(latest.Length>0 && (DateTime.UtcNow-updated).TotalSeconds>5) v="Mesures anciennes / moteur sans nouvelles donnees\n"+v;
+                else if(latest.Length>0) v+="\nP95 "+N(p95)+" ms | P99 "+N(p99)+" ms | Stalls >100 ms "+over100;
+                return v+"\n"+memory+"\n"+fault;
+            }
+        }
+        public string AreaSummary()
+        {
+            lock(gate) {
+                Stat t=stats[area];
+                if(t.Count==0) return area+": pas encore de mesures.";
+                return area+"\n"+t.Count+" fenetres de mesure, "+t.Frames+" images\nFPS moyen des fenetres: "+N(t.FpsSum/t.Count)+"\nMoyenne des p95: "+N(t.P95Sum/t.Count)+" ms\nPire image: "+N(t.Worst)+" ms\nImages >50 ms: "+t.Over50+" | >100 ms: "+t.Over100+"\n\nHistorique local, toutes configurations confondues. Ne constitue pas un benchmark A/B.";
+            }
         }
     }
 
