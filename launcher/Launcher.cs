@@ -36,8 +36,8 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Settings and start for the foxhound layer")]
 [assembly: AssemblyCompany("readmet3xt-lab")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later")]
-[assembly: AssemblyVersion("0.6.0.0")]
-[assembly: AssemblyFileVersion("0.6.0.0")]
+[assembly: AssemblyVersion("0.6.1.0")]
+[assembly: AssemblyFileVersion("0.6.1.0")]
 
 namespace Foxhound
 {
@@ -1469,10 +1469,10 @@ namespace Foxhound
                 {
                     string given = args[++n];
                     string exe = File.Exists(given) ? given : Directory.Exists(given) ? Settings.FindExecutable(given) : null;
-                    if (exe != null) { store.Set("game_exe", Path.GetFullPath(exe)); store.Save(); }
+                    if (exe != null) { store.Set("game_exe", Path.GetFullPath(exe)); store.Set("game_dir_import", Path.GetDirectoryName(Path.GetFullPath(exe))); store.Save(); }
                 }
             }
-            Text = "Foxhound";
+            Text = "VI Adaptive Engine | Vice City Edition";
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -1482,9 +1482,18 @@ namespace Foxhound
             ViceBanner banner = new ViceBanner();
             banner.Location = new Point(x, 14); banner.Size = new Size(w, 112);
             Controls.Add(banner);
+            banner.SetImage(store.Get("banner_image", ""));
+            banner.Cursor = Cursors.Hand;
+            banner.Click += delegate {
+                using (OpenFileDialog d = new OpenFileDialog()) {
+                    d.Title = "Image locale de la banniere"; d.Filter = "Images|*.jpg;*.jpeg;*.png;*.bmp";
+                    if (d.ShowDialog(this) == DialogResult.OK && banner.SetImage(d.FileName)) { store.Set("banner_image", d.FileName); store.Save(); }
+                }
+            };
+            banner.MouseUp += delegate(object sender, MouseEventArgs e) { if(e.Button==MouseButtons.Right) { banner.SetImage(""); store.Set("banner_image",""); store.Save(); } };
             Label head = Theme.Label("BIBLIOTHEQUE / INSTALLATION", Theme.Small, Theme.Text);
             head.Location = new Point(x, 140);
-            Label sub = Theme.Label("Importe une fois tes fichiers compatibles. Aucun jeu inclus.", Theme.Small, Theme.Dim);
+            Label sub = Theme.Label("Importe une fois tes fichiers. Clique sur la banniere pour la personnaliser.", Theme.Small, Theme.Dim);
             sub.Location = new Point(x, 164);
             int y = 190;
             buildBox = PathRow("Build Xbox (.exe)", x, y, w, PickBuild);
@@ -1495,7 +1504,7 @@ namespace Foxhound
             gameBox = PathRow("Dossier du jeu", x, y, w, PickGame);
             gameBox.AllowDrop = true;
             gameBox.DragEnter += delegate(object sender, DragEventArgs e) { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
-            gameBox.DragDrop += delegate(object sender, DragEventArgs e) { string[] f = (string[])e.Data.GetData(DataFormats.FileDrop); if (f.Length == 1 && Directory.Exists(f[0])) { store.Set("game_dir_import", f[0]); store.Save(); ShowPaths(); } };
+            gameBox.DragDrop += delegate(object sender, DragEventArgs e) { string[] f = (string[])e.Data.GetData(DataFormats.FileDrop); if (f.Length == 1 && Directory.Exists(f[0])) SetGameFolder(f[0]); };
             y += 34;
             streamlineBox = PathRow("Streamline folder", x, y, w, PickStreamline);
             y += 34;
@@ -1654,14 +1663,22 @@ namespace Foxhound
 
         void SetBuild(string path)
         {
-            if (!File.Exists(path) || !string.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase))
-            { status.Text = "Selectionne un fichier EXE valide."; return; }
+            if (Directory.Exists(path)) path = Settings.FindExecutable(path);
+            if (string.IsNullOrEmpty(path) || !File.Exists(path) || !string.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase))
+            { status.Text = "Build introuvable ou ambigu. Selectionne le fichier EXE exact."; return; }
             store.Set("game_exe", Path.GetFullPath(path)); store.Save(); ShowPaths();
             status.Text = "Build enregistre. Le moteur verifiera sa compatibilite.";
         }
 
         void PickBuild()
         {
+            DialogResult choice = MessageBox.Show(this, "Selectionner le dossier du build ? Oui = dossier, Non = fichier EXE, Annuler = retour.", "Build Xbox", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            if (choice == DialogResult.Cancel) return;
+            if (choice == DialogResult.Yes)
+            {
+                using(FolderBrowserDialog folder = new FolderBrowserDialog()) { folder.ShowNewFolderButton=false; if(folder.ShowDialog(this)==DialogResult.OK) SetBuild(folder.SelectedPath); }
+                return;
+            }
             using (OpenFileDialog d = new OpenFileDialog())
             {
                 d.Filter = "Executable (*.exe)|*.exe"; d.CheckFileExists = true;
@@ -1678,14 +1695,14 @@ namespace Foxhound
                 string now = store.Get("game_dir_import", "");
                 if (Directory.Exists(now)) d.SelectedPath = now;
                 if (d.ShowDialog(this) != DialogResult.OK) return;
-                store.Set("game_dir_import", d.SelectedPath);
-                if (!File.Exists(store.Get("game_exe", "")))
-                {
-                    string found = Settings.FindExecutable(d.SelectedPath);
-                    if (found != null) { store.Set("game_exe", found); store.Set("game_dir_import", Path.GetDirectoryName(found)); }
-                }
-                store.Save(); ShowPaths(); status.Text = "Dossier enregistre.";
+                SetGameFolder(d.SelectedPath);
             }
+        }
+
+        void SetGameFolder(string folder)
+        {
+            store.Set("game_dir_import", Path.GetFullPath(folder));
+            store.Save(); ShowPaths(); status.Text = "Dossier de ressources enregistre.";
         }
 
         static string HashFile(string path)
@@ -1707,7 +1724,7 @@ namespace Foxhound
             if (string.Equals(Path.GetFullPath(source), dest, StringComparison.OrdinalIgnoreCase)) return dest;
             if (File.Exists(dest))
             {
-                if (new FileInfo(source).Length == new FileInfo(dest).Length && HashFile(source) == HashFile(dest)) return dest;
+                if (new FileInfo(source).Length == new FileInfo(dest).Length && HashFile(source) == HashFile(dest)) { store.Set("game_exe",dest); store.Save(); ShowPaths(); return dest; }
                 throw new IOException("Un EXE different existe deja dans le dossier du jeu. Aucun fichier ne sera ecrase.");
             }
             if (MessageBox.Show(this, "Foxhound exige les ressources a cote du build. Copier cet EXE dans le dossier du jeu ?\n" + dest,
@@ -1715,6 +1732,7 @@ namespace Foxhound
             string temporary = dest + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try { File.Copy(source, temporary, false); File.Move(temporary, dest); }
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
+            store.Set("game_exe",dest); store.Save(); ShowPaths();
             return dest;
         }
 
@@ -1812,6 +1830,7 @@ namespace Foxhound
             string exe;
             try { exe = ResolveBuild(); } catch (Exception e) { status.Text = e.Message; return; }
             if (exe == null) return;
+            if (store.Get("recommended_asked", "0") != "1") { Recommended.Ask(this,store,card,true); store.Set("recommended_asked","1"); store.Save(); panel.Fill(); }
             string memory = MemoryCheck.Warning();
             if (memory != null && MessageBox.Show(this, memory, "Foxhound", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             bool fetchD3d12 = D3d12Check.Missing(here);
@@ -2188,7 +2207,21 @@ namespace Foxhound
     // Original vector artwork, no third-party game assets.
     class ViceBanner : Panel
     {
+        Image artwork;
         public ViceBanner() { DoubleBuffered = true; }
+        public bool SetImage(string path)
+        {
+            if(string.IsNullOrEmpty(path)) { if(artwork!=null) artwork.Dispose(); artwork=null; Invalidate(); return true; }
+            try {
+                using(var stream=File.OpenRead(path)) using(var original=Image.FromStream(stream)) {
+                    if(original.Width>8192 || original.Height>8192) return false;
+                    var copy=new Bitmap(original);
+                    if(artwork!=null) artwork.Dispose(); artwork=copy;
+                }
+                Invalidate(); return true;
+            } catch(Exception) { return false; }
+        }
+        protected override void Dispose(bool disposing) { if(disposing && artwork!=null) artwork.Dispose(); base.Dispose(disposing); }
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
@@ -2215,13 +2248,19 @@ namespace Foxhound
                     g.FillPolygon(palm,new PointF[]{new PointF(580,35),new PointF((580+x)/2, (35+y)/2-7),new PointF(x,y),new PointF((580+x)/2+5,(35+y)/2+2)});
                 }
             }
+            if(artwork!=null) {
+                float scale=Math.Max(600f/artwork.Width,112f/artwork.Height);
+                float iw=artwork.Width*scale, ih=artwork.Height*scale;
+                g.DrawImage(artwork,(600-iw)/2,(112-ih)/2,iw,ih);
+                using(var shade=new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0,0,600,112),Color.FromArgb(230,20,12,35),Color.FromArgb(35,20,12,35),0f)) g.FillRectangle(shade,0,0,600,112);
+            }
             using (var ink = new SolidBrush(Color.White))
             using (var f = new Font("Segoe UI", 26, FontStyle.Bold, GraphicsUnit.Pixel))
             using (var sub = new Font("Segoe UI", 11, FontStyle.Regular, GraphicsUnit.Pixel))
             {
                 g.DrawString("VI ADAPTIVE",f,ink,18,24);
                 g.DrawString("VICE CITY EDITION   /   PERFORMANCE STUDIO",sub,ink,20,65);
-                g.DrawString("LOCAL ENGINE    |    v0.6 PREVIEW",sub,ink,20,86);
+                g.DrawString("LOCAL ENGINE    |    v0.6.1 PREVIEW",sub,ink,20,86);
             }
         }
     }
