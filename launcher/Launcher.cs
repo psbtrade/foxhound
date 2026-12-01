@@ -36,8 +36,8 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Settings and start for the foxhound layer")]
 [assembly: AssemblyCompany("readmet3xt-lab")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later")]
-[assembly: AssemblyVersion("0.8.0.0")]
-[assembly: AssemblyFileVersion("0.8.0.0")]
+[assembly: AssemblyVersion("0.9.0.0")]
+[assembly: AssemblyFileVersion("0.9.0.0")]
 
 namespace Foxhound
 {
@@ -936,10 +936,44 @@ namespace Foxhound
         }
     }
 
+    // Native accessible button with custom rendering, mouse/keyboard focus and rounded surface.
+    sealed class StudioButton : Button
+    {
+        readonly bool primary;
+        bool hover;
+        public StudioButton(bool accent) {
+            primary=accent;
+            SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer, true);
+            Cursor=Cursors.Hand;
+            MouseEnter+=delegate { hover=true; Invalidate(); };
+            MouseLeave+=delegate { hover=false; Invalidate(); };
+            GotFocus+=delegate { Invalidate(); }; LostFocus+=delegate { Invalidate(); };
+        }
+        protected override void OnPaint(PaintEventArgs e) {
+            e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            e.Graphics.Clear(Parent==null?Theme.Back:Parent.BackColor);
+            Rectangle bounds=new Rectangle(1,1,Math.Max(1,Width-3),Math.Max(1,Height-3));
+            using(var shape=Round(bounds,9)) {
+                if(primary && Enabled) {
+                    using(var brush=new System.Drawing.Drawing2D.LinearGradientBrush(bounds,hover?Color.FromArgb(255,176,200):Color.FromArgb(255,140,188),Color.FromArgb(249,183,123),10f)) e.Graphics.FillPath(brush,shape);
+                } else {
+                    using(var brush=new SolidBrush(hover&&Enabled?Color.FromArgb(55,43,66):Theme.Panel)) e.Graphics.FillPath(brush,shape);
+                    using(var pen=new Pen(Focused?Theme.Accent:Color.FromArgb(58,53,75))) e.Graphics.DrawPath(pen,shape);
+                }
+            }
+            TextRenderer.DrawText(e.Graphics,Text,Font,bounds,!Enabled?Theme.Dim:primary?Color.FromArgb(30,18,34):Theme.Text,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
+            if(Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(e.Graphics,Rectangle.Inflate(bounds,-4,-4));
+        }
+        static System.Drawing.Drawing2D.GraphicsPath Round(Rectangle r,int rad) {
+            var p=new System.Drawing.Drawing2D.GraphicsPath(); int d=Math.Max(1,Math.Min(rad*2,Math.Min(r.Width,r.Height)));
+            p.AddArc(r.Left,r.Top,d,d,180,90); p.AddArc(r.Right-d,r.Top,d,d,270,90); p.AddArc(r.Right-d,r.Bottom-d,d,d,0,90); p.AddArc(r.Left,r.Bottom-d,d,d,90,90); p.CloseFigure(); return p;
+        }
+    }
+
     static class Theme
     {
-        public static readonly Color Back = Color.FromArgb(20, 15, 29);
-        public static readonly Color Panel = Color.FromArgb(39, 29, 51);
+        public static readonly Color Back = Color.FromArgb(15, 15, 24);
+        public static readonly Color Panel = Color.FromArgb(31, 29, 43);
         public static readonly Color Text = Color.FromArgb(232, 234, 238);
         public static readonly Color Dim = Color.FromArgb(160, 166, 178);
         public static readonly Color Accent = Color.FromArgb(251, 135, 184);
@@ -950,7 +984,7 @@ namespace Foxhound
 
         public static Button Button(string text, bool accent)
         {
-            Button b = new Button();
+            Button b = new StudioButton(accent);
             b.Text = text;
             b.FlatStyle = FlatStyle.Flat;
             b.FlatAppearance.BorderColor = accent ? Accent : Color.FromArgb(70, 75, 88);
@@ -1518,92 +1552,88 @@ namespace Foxhound
                 }
             }
             Text = "VI Adaptive Engine | Vice City Edition";
-            FormBorderStyle = FormBorderStyle.FixedSingle;
-            MaximizeBox = false;
-            StartPosition = FormStartPosition.CenterScreen;
-            BackColor = Theme.Back;
-            AutoScaleMode = AutoScaleMode.None;
-            const int w = 600, x = 28;
-            ViceBanner banner = new ViceBanner();
-            banner.Location = new Point(x, 14); banner.Size = new Size(w, 112);
-            Controls.Add(banner);
-            banner.SetImage(store.Get("banner_image", ""));
-            banner.Cursor = Cursors.Hand;
-            banner.Click += delegate {
-                using (OpenFileDialog d = new OpenFileDialog()) {
-                    d.Title = "Image locale de la banniere"; d.Filter = "Images|*.jpg;*.jpeg;*.png;*.bmp";
-                    if (d.ShowDialog(this) == DialogResult.OK && banner.SetImage(d.FileName)) { store.Set("banner_image", d.FileName); store.Save(); }
-                }
-            };
-            banner.MouseUp += delegate(object sender, MouseEventArgs e) { if(e.Button==MouseButtons.Right) { banner.SetImage(""); store.Set("banner_image",""); store.Save(); } };
-            Label head = Theme.Label("BIBLIOTHEQUE / INSTALLATION", Theme.Small, Theme.Text);
-            head.Location = new Point(x, 140);
-            Label sub = Theme.Label("Importe une fois tes fichiers. Clique sur la banniere pour la personnaliser.", Theme.Small, Theme.Dim);
-            sub.Location = new Point(x, 164);
-            int y = 190;
-            buildBox = PathRow("Build Xbox (.exe)", x, y, w, PickBuild);
-            buildBox.AllowDrop = true;
-            buildBox.DragEnter += delegate(object sender, DragEventArgs e) { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
-            buildBox.DragDrop += delegate(object sender, DragEventArgs e) { string[] f = (string[])e.Data.GetData(DataFormats.FileDrop); if (f.Length == 1) SetBuild(f[0]); };
-            y += 34;
-            gameBox = PathRow("Dossier du jeu", x, y, w, PickGame);
-            gameBox.AllowDrop = true;
-            gameBox.DragEnter += delegate(object sender, DragEventArgs e) { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
-            gameBox.DragDrop += delegate(object sender, DragEventArgs e) { string[] f = (string[])e.Data.GetData(DataFormats.FileDrop); if (f.Length == 1 && Directory.Exists(f[0])) SetGameFolder(f[0]); };
-            y += 34;
-            streamlineBox = PathRow("Streamline folder", x, y, w, PickStreamline);
-            y += 34;
-            cacheBox = PathRow("Cache folder", x, y, w, PickCache);
-            y += 42;
-            if (!store.Has("resolution") && card.Gb > 0 && card.Gb < 11) store.Set("resolution", "1080");
-            if (!store.Has("dlss") && Settings.StreamlineDir(store).Length == 0) FindStreamline();
-            panel = new OptionsPanel(store, card, false, w);
-            panel.Location = new Point(x, y);
-            y += panel.Height + 4;
-            Label extraLabel = Theme.Label("Further switches", Theme.Body, Theme.Text);
-            extraLabel.Location = new Point(x, y + 4);
-            extraBox = new TextBox();
-            extraBox.Multiline = true; extraBox.ScrollBars = ScrollBars.Vertical;
-            extraBox.BackColor = Theme.Panel; extraBox.ForeColor = Theme.Text; extraBox.BorderStyle = BorderStyle.FixedSingle;
-            extraBox.Font = Scaling.Font("Consolas", 9f);
-            extraBox.Location = new Point(x + 130, y); extraBox.Size = new Size(w - 130, 50);
-            extraBox.Text = store.Get("extra", "").Replace("\n", "\r\n");
-            extraBox.Enter += delegate { panel.Hint.Text = "One NAME=value a line, for example AMBIENT=0.6 (VICTORY_ is put in front). The switches are described in the README and in the code where each is read. They override the lists above."; };
-            extraBox.Leave += delegate { store.Set("extra", extraBox.Text.Replace("\r", "")); store.Save(); };
-            y += 60;
-            status = new Label();
-            status.Font = Theme.Small; status.ForeColor = Theme.Accent;
-            status.Location = new Point(x, y); status.Size = new Size(w, 34);
-            y += 38;
-            Button play = Theme.Button("JOUER", true);
-            play.Location = new Point(x, y); play.Size = new Size(200, 40);
-            Button keys = Theme.Button("Controls", false);
-            keys.Location = new Point(x + 212, y + 3); keys.Width = 104;
-            keys.Click += delegate { using (ControlsForm f = new ControlsForm(false)) f.ShowDialog(this); };
-            play.Click += delegate { Play(); };
-            Button shortcut = Theme.Button("Export logs", false);
-            shortcut.Location = new Point(x + 324, y + 3); shortcut.Width = 128;
-            shortcut.Click += delegate { ExportLogs(); };
-            Button logs = Theme.Button("Logs", false);
-            logs.Location = new Point(x + 460, y + 3); logs.Width = 64;
-            logs.Click += delegate { Directory.CreateDirectory(Store.LogDir); Process.Start("explorer.exe", "\"" + Store.LogDir + "\""); };
-            Button quit = Theme.Button("Close", false);
-            quit.Location = new Point(x + 532, y + 3); quit.Width = 68;
-            quit.Click += delegate { Close(); };
-            // Looks at the card, the monitor, the RAM and the processor, and sets the lists (after asking).
-            Button recommend = Theme.Button("Recommended settings", false);
-            recommend.Location = new Point(x + w - 176, 134); recommend.Size = new Size(176, 30);
-            recommend.Enter += delegate { panel.Hint.Text = "Checks this PC (graphics card and its memory, monitor resolution and refresh rate, RAM, processor threads, Windows' GPU scheduling) and proposes the settings for the highest frame rate that keeps the picture. Nothing changes before you agree."; };
-            recommend.Click += delegate
-            {
-                if (Recommended.Ask(this, store, card, false)) { panel.Fill(); status.Text = "The recommended settings are set."; }
-            };
-            Button prepare = Theme.Button("Preparer les shaders sans lancer le jeu", false);
-            prepare.Location = new Point(x,y+48); prepare.Size = new Size(w,34);
-            prepare.Click += delegate { Play(true); };
-            Controls.AddRange(new Control[] { head, sub, recommend, panel, extraLabel, extraBox, status, play, keys, shortcut, logs, quit, prepare });
-            ClientSize = new Size(w + 2 * x, y + 100);
-            AcceptButton = play;
+            FormBorderStyle=FormBorderStyle.FixedSingle; MaximizeBox=false;
+            StartPosition=FormStartPosition.CenterScreen; BackColor=Theme.Back; AutoScaleMode=AutoScaleMode.None;
+            ClientSize=new Size(1070,730);
+            Panel rail=new Panel(); rail.BackColor=Color.FromArgb(23,22,34); rail.Bounds=new Rectangle(0,0,200,730);
+            Controls.Add(rail);
+            Label brand=Theme.Label("VI / ADAPTIVE",Theme.Head,Theme.Accent); brand.Location=new Point(18,28); rail.Controls.Add(brand);
+            Label edition=Theme.Label("VICE CITY EDITION",Theme.Small,Theme.Dim); edition.Location=new Point(20,62); rail.Controls.Add(edition);
+            string[] names={"Accueil","Bibliotheque","Performances","Manettes","Diagnostics"};
+            Panel[] pages=new Panel[names.Length]; Button[] tabs=new Button[names.Length];
+            for(int i=0;i<names.Length;i++) {
+                int index=i;
+                pages[i]=new Panel(); pages[i].Bounds=new Rectangle(220,16,830,630); pages[i].BackColor=Theme.Back;
+                pages[i].AutoScroll=true; pages[i].Visible=false; Controls.Add(pages[i]);
+                tabs[i]=Theme.Button(names[i],false); tabs[i].Bounds=new Rectangle(16,112+i*54,168,44);
+                tabs[i].Click+=delegate { for(int j=0;j<pages.Length;j++) { pages[j].Visible=j==index; tabs[j].ForeColor=j==index?Theme.Accent:Theme.Text; tabs[j].Invalidate(); } };
+                rail.Controls.Add(tabs[i]);
+            }
+            Label hardware=Theme.Label("MOTEUR LOCAL\nFoxhound / VIctory\nWindows x64\nVersion 0.9",Theme.Small,Theme.Dim);
+            hardware.Location=new Point(20,590); rail.Controls.Add(hardware);
+            Panel home=pages[0], library=pages[1], perf=pages[2], pad=pages[3], diagnostics=pages[4];
+            Heading(home,"GRAND THEFT AUTO VI","Ton espace de jeu / compatibilite Windows");
+            ViceBanner banner=new ViceBanner(); banner.Bounds=new Rectangle(0,68,806,266); home.Controls.Add(banner);
+            banner.SetImage(store.Get("banner_image","")); banner.Cursor=Cursors.Hand;
+            banner.Click+=delegate { using(OpenFileDialog d=new OpenFileDialog()) { d.Title="Image locale"; d.Filter="Images|*.jpg;*.jpeg;*.png;*.bmp"; if(d.ShowDialog(this)==DialogResult.OK && banner.SetImage(d.FileName)){store.Set("banner_image",d.FileName);store.Save();} } };
+            banner.MouseUp+=delegate(object sender,MouseEventArgs e){if(e.Button==MouseButtons.Right){banner.SetImage("");store.Set("banner_image","");store.Save();}};
+            Label imageHint=Theme.Label("Clique sur la banniere pour choisir une image locale de GTA VI.",Theme.Small,Theme.Dim);
+            imageHint.Location=new Point(0,344); home.Controls.Add(imageHint);
+            Tile(home,0,382,256,"GPU",card.Name,card.Gb>0?card.Gb.ToString("0.#")+" Gio VRAM":"Budget automatique");
+            Tile(home,275,382,256,"MEMOIRE",MemoryCheck.RamGb().ToString("0.#")+" Gio RAM","Protection de la memoire");
+            Tile(home,550,382,256,"ANTI-STUTTER","Moteur V0.9","F1 : Live Studio en jeu");
+            Label first=Theme.Label("Premier lancement ? Configure les deux dossiers dans Bibliotheque.",Theme.Body,Theme.Dim); first.Location=new Point(0,500); home.Controls.Add(first);
+            Button lib=Theme.Button("Configurer mes fichiers",false);lib.Bounds=new Rectangle(0,538,260,44);lib.Click+=delegate{tabs[1].PerformClick();};home.Controls.Add(lib);
+            Button optim=Theme.Button("Reglages de performances",false);optim.Bounds=new Rectangle(275,538,260,44);optim.Click+=delegate{tabs[2].PerformClick();};home.Controls.Add(optim);
+
+            Heading(library,"BIBLIOTHEQUE","Importe une fois tes fichiers compatibles. Les chemins sont memorises.");
+            const int w=790, x=8;
+            buildBox=PathRow(library,"Build Xbox",x,102,w,PickBuild);
+            buildBox.AllowDrop=true;
+            buildBox.DragEnter+=delegate(object sender,DragEventArgs e){if(e.Data.GetDataPresent(DataFormats.FileDrop))e.Effect=DragDropEffects.Copy;};
+            buildBox.DragDrop+=delegate(object sender,DragEventArgs e){string[] f=(string[])e.Data.GetData(DataFormats.FileDrop);if(f.Length==1)SetBuild(f[0]);};
+            gameBox=PathRow(library,"Dossier du jeu",x,184,w,PickGame);
+            gameBox.AllowDrop=true;
+            gameBox.DragEnter+=delegate(object sender,DragEventArgs e){if(e.Data.GetDataPresent(DataFormats.FileDrop))e.Effect=DragDropEffects.Copy;};
+            gameBox.DragDrop+=delegate(object sender,DragEventArgs e){string[] f=(string[])e.Data.GetData(DataFormats.FileDrop);if(f.Length==1&&Directory.Exists(f[0]))SetGameFolder(f[0]);};
+            streamlineBox=PathRow(library,"NVIDIA Streamline",x,266,w,PickStreamline);
+            cacheBox=PathRow(library,"Cache local",x,348,w,PickCache);
+            Label libraryNote=Theme.Label("Le build et les ressources doivent correspondre. Aucun fichier du jeu n'est inclus.",Theme.Body,Theme.Dim);libraryNote.Location=new Point(x,440);library.Controls.Add(libraryNote);
+
+            Heading(perf,"PERFORMANCES","Graphismes, fluidite, ressources et reglages experimentaux.");
+            if(!store.Has("resolution")&&card.Gb>0&&card.Gb<11)store.Set("resolution","1080");
+            if(!store.Has("dlss")&&Settings.StreamlineDir(store).Length==0)FindStreamline();
+            Button recommend=Theme.Button("Reglages recommandes",true);recommend.Bounds=new Rectangle(0,68,250,42);
+            perf.Controls.Add(recommend);
+            panel=new OptionsPanel(store,card,false,790);panel.Location=new Point(0,128);perf.Controls.Add(panel);
+            recommend.Click+=delegate{if(Recommended.Ask(this,store,card,false)){panel.Fill();status.Text="Reglages recommandes appliques.";}};
+            int y=128+panel.Height+16;
+            Label extraLabel=Theme.Label("Options avancees / VICTORY_",Theme.Body,Theme.Dim);extraLabel.Location=new Point(0,y);perf.Controls.Add(extraLabel);
+            extraBox=new TextBox();extraBox.Multiline=true;extraBox.ScrollBars=ScrollBars.Vertical;extraBox.BackColor=Theme.Panel;extraBox.ForeColor=Theme.Text;extraBox.BorderStyle=BorderStyle.FixedSingle;
+            extraBox.Font=Scaling.Font("Consolas",10f);extraBox.Bounds=new Rectangle(0,y+30,790,82);
+            extraBox.Text=store.Get("extra","").Replace("\n","\r\n");
+            extraBox.Leave+=delegate{store.Set("extra",extraBox.Text.Replace("\r",""));store.Save();};perf.Controls.Add(extraBox);
+
+            Heading(pad,"MANETTES","Xbox XInput et manettes PlayStation compatibles avec le moteur.");
+            Label padState=Theme.Label("Recherche de manettes XInput...",Theme.Head,Theme.Text);padState.Location=new Point(0,92);pad.Controls.Add(padState);
+            Label padValues=Theme.Label("",Theme.Body,Theme.Dim);padValues.Location=new Point(0,140);pad.Controls.Add(padValues);
+            Label padNote=Theme.Label("Xbox : USB / Bluetooth selon le modele.\nDualShock 4, DualSense et Edge : prise en charge HID par Foxhound.\nLe test ci-dessus concerne XInput uniquement, pas le HID PlayStation.",Theme.Body,Theme.Dim);padNote.Location=new Point(0,230);pad.Controls.Add(padNote);
+            Button test=Theme.Button("Test Windows des manettes",false);test.Bounds=new Rectangle(0,332,260,44);test.Click+=delegate{try{Process.Start("control.exe","joy.cpl");}catch(Exception e){status.Text=e.Message;}};pad.Controls.Add(test);
+            Button keys=Theme.Button("Clavier / souris et sensibilite",false);keys.Bounds=new Rectangle(275,332,270,44);keys.Click+=delegate{using(ControlsForm f=new ControlsForm(false))f.ShowDialog(this);};pad.Controls.Add(keys);
+            System.Windows.Forms.Timer padTimer=new System.Windows.Forms.Timer();padTimer.Interval=250;
+            padTimer.Tick+=delegate{if(pad.Visible&&Visible)PadStatus.Read(padState,padValues);};
+            pad.VisibleChanged+=delegate{if(pad.Visible&&Visible){PadStatus.Read(padState,padValues);padTimer.Start();}else padTimer.Stop();};
+            FormClosed+=delegate{padTimer.Dispose();};
+
+            Heading(diagnostics,"DIAGNOSTICS","Prepare le cache, consulte les journaux et exporte une session.");
+            Button prepare=Theme.Button("Preparer les shaders",true);prepare.Bounds=new Rectangle(0,90,260,48);prepare.Click+=delegate{Play(true);};diagnostics.Controls.Add(prepare);
+            Button shortcut=Theme.Button("Exporter les logs (ZIP)",false);shortcut.Bounds=new Rectangle(0,160,260,44);shortcut.Click+=delegate{ExportLogs();};diagnostics.Controls.Add(shortcut);
+            Button logs=Theme.Button("Ouvrir les journaux",false);logs.Bounds=new Rectangle(275,160,260,44);logs.Click+=delegate{Directory.CreateDirectory(Store.LogDir);Process.Start("explorer.exe","\""+Store.LogDir+"\"");};diagnostics.Controls.Add(logs);
+            Label diagNote=Theme.Label("En jeu, F1 ouvre le Live Studio.\nLes journaux restent locaux. Verifie le ZIP avant de le partager.",Theme.Body,Theme.Dim);diagNote.Location=new Point(0,240);diagnostics.Controls.Add(diagNote);
+            status=new Label();status.Font=Theme.Small;status.ForeColor=Theme.Accent;status.Bounds=new Rectangle(220,664,530,48);Controls.Add(status);
+            Button play=Theme.Button("JOUER  >",true);play.Bounds=new Rectangle(770,657,280,56);play.Click+=delegate{Play();};Controls.Add(play);
+            AcceptButton=play;
+            tabs[0].PerformClick();
             watch.Interval = 40;
             watch.Tick += delegate { Watch(); };
             Shown += delegate { FirstStart(); };
@@ -1615,6 +1645,17 @@ namespace Foxhound
             };
             ShowPaths();
             panel.Fill();
+        }
+
+        static void Heading(Panel p,string title,string sub) {
+            Label a=Theme.Label(title,Theme.Head,Theme.Text);a.Location=new Point(0,0);p.Controls.Add(a);
+            Label b=Theme.Label(sub,Theme.Body,Theme.Dim);b.Location=new Point(0,36);p.Controls.Add(b);
+        }
+        static void Tile(Panel p,int x,int y,int width,string title,string value,string sub) {
+            Panel c=new Panel();c.BackColor=Theme.Panel;c.Bounds=new Rectangle(x,y,width,106);p.Controls.Add(c);
+            Label a=Theme.Label(title,Theme.Small,Theme.Accent);a.Location=new Point(14,12);c.Controls.Add(a);
+            Label b=new Label();b.Font=Theme.Body;b.ForeColor=Theme.Text;b.Location=new Point(14,34);b.Size=new Size(width-28,32);b.Text=value;c.Controls.Add(b);
+            Label d=Theme.Label(sub,Theme.Small,Theme.Dim);d.Location=new Point(14,78);c.Controls.Add(d);
         }
 
         void ExportLogs()
@@ -1654,18 +1695,18 @@ namespace Foxhound
             catch(Exception e) { status.Text = "Export impossible : " + e.Message; }
         }
 
-        TextBox PathRow(string label, int x, int y, int w, Action pick)
+        TextBox PathRow(Panel parent, string label, int x, int y, int w, Action pick)
         {
             Label l = Theme.Label(label, Theme.Body, Theme.Text);
-            l.Location = new Point(x, y + 5);
+            l.Location = new Point(x, y);
             TextBox t = new TextBox();
             t.ReadOnly = true; t.BackColor = Theme.Panel; t.ForeColor = Theme.Text; t.BorderStyle = BorderStyle.FixedSingle;
             t.Font = Theme.Body;
-            t.Location = new Point(x + 130, y + 1); t.Width = w - 130 - 96;
-            Button b = Theme.Button("Change...", false);
-            b.Location = new Point(x + w - 88, y - 1); b.Size = new Size(88, 28);
+            t.Location = new Point(x, y + 28); t.Width = w - 146;
+            Button b = Theme.Button("Parcourir", false);
+            b.Location = new Point(x + w - 132, y + 22); b.Size = new Size(132, 38);
             b.Click += delegate { pick(); };
-            Controls.AddRange(new Control[] { l, t, b });
+            parent.Controls.AddRange(new Control[] { l, t, b });
             return t;
         }
 
@@ -2269,6 +2310,26 @@ namespace Foxhound
 
 
     // Original vector artwork, no third-party game assets.
+    static class PadStatus
+    {
+        [StructLayout(LayoutKind.Sequential)] struct State {
+            public uint Packet; public ushort Buttons; public byte LT, RT; public short LX,LY,RX,RY;
+        }
+        [DllImport("xinput1_4.dll")] static extern uint XInputGetState(uint index,out State state);
+        public static void Read(Label title,Label details) {
+            try {
+                for(uint i=0;i<4;i++) {
+                    State s;
+                    if(XInputGetState(i,out s)!=0)continue;
+                    title.Text="Manette XInput "+(i+1)+" connectee";title.ForeColor=Theme.Good;
+                    details.Text="Stick gauche : "+s.LX+" / "+s.LY+"\nStick droit : "+s.RX+" / "+s.RY+"\nGachettes : "+s.LT+" / "+s.RT+"  |  Boutons : 0x"+s.Buttons.ToString("X4");
+                    return;
+                }
+                title.Text="Aucune manette XInput detectee";title.ForeColor=Theme.Dim;details.Text="Connecte une manette Xbox ou utilise le test Windows.";
+            }catch(Exception){title.Text="Test XInput indisponible";details.Text="Utilise le test Windows.";}
+        }
+    }
+
     class ViceBanner : Panel
     {
         Image artwork;
@@ -2324,7 +2385,7 @@ namespace Foxhound
             {
                 g.DrawString("VI ADAPTIVE",f,ink,18,24);
                 g.DrawString("VICE CITY EDITION   /   PERFORMANCE STUDIO",sub,ink,20,65);
-                g.DrawString("LOCAL ENGINE    |    v0.8 PREVIEW",sub,ink,20,86);
+                g.DrawString("LOCAL ENGINE    |    v0.9 PREVIEW",sub,ink,20,86);
             }
         }
     }
