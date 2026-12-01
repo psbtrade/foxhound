@@ -490,7 +490,9 @@ const NEXT_FILE: &str = "host-pipelines.next";
 const EARLY_FILE: &str = "early-pipelines.txt";
 const ORDER_FILE: &str = "adaptive-use-order.txt";
 const ORDER_MAX: usize = 32768;
-static USE_ORDER: Mutex<Option<(Vec<String>, HashSet<String>)>> = Mutex::new(None);
+#[derive(Default)]
+struct UseOrder { keys: Vec<String>, seen: HashSet<String> }
+static USE_ORDER: Mutex<Option<UseOrder>> = Mutex::new(None);
 /// Title pipelines listed for an early start, at most.
 const EARLY_MAX: usize = 100_000;
 
@@ -917,9 +919,9 @@ pub(crate) fn wanted_early(key: &str) -> bool {
 pub(crate) fn note_used(key: &str) {
     if DIR.get().is_some() {
         let mut order = USE_ORDER.lock().unwrap_or_else(|e| e.into_inner());
-        let (keys, seen) = order.get_or_insert_with(|| (Vec::new(), HashSet::new()));
-        if keys.len() < ORDER_MAX && seen.insert(key.to_owned()) {
-            keys.push(key.to_owned());
+        let order = order.get_or_insert_with(UseOrder::default);
+        if order.keys.len() < ORDER_MAX && order.seen.insert(key.to_owned()) {
+            order.keys.push(key.to_owned());
             // Make the next ordinary save retain the first-use order even if the key was already known.
             USED_CHANGED.store(true, Ordering::Relaxed);
         }
@@ -935,17 +937,17 @@ pub(crate) fn note_used(key: &str) {
 // Keys are opaque pipeline identifiers, not shader bytecode or world coordinates.
 fn save_use_order(dir: &std::path::Path) -> std::io::Result<()> {
     let order = USE_ORDER.lock().unwrap_or_else(|e| e.into_inner());
-    let Some((keys, seen)) = order.as_ref() else { return Ok(()) };
+    let Some(snapshot) = order.as_ref() else { return Ok(()) };
+    let mut result = snapshot.keys.clone();
+    let mut included = snapshot.seen.clone();
+    drop(order);
     let previous = std::fs::read_to_string(dir.join(ORDER_FILE)).unwrap_or_default();
-    let mut result = keys.clone();
-    let mut included = seen.clone();
     for key in previous.lines() {
         if result.len() >= ORDER_MAX { break; }
         if key.len() == 32 && key.bytes().all(|b| b.is_ascii_hexdigit()) && included.insert(key.to_owned()) {
             result.push(key.to_owned());
         }
     }
-    drop(order);
     write_atomically(&dir.join(ORDER_FILE), result.join("\n").as_bytes())
 }
 
