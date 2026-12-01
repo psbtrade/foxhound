@@ -10954,6 +10954,17 @@ impl Meter {
         let [back_ms, back_mb] = [0, 1].map(|i| {
             COPY_BACK[i].swap(0, Ordering::Relaxed) as f64 / [1e3, 1e6][i] / frames
         });
+        // Stable, compact diagnostic contract for the launcher's live monitor.
+        // No game coordinates or assets; metrics from the layer itself.
+        let (budget_mib, used_mib) = host()
+            .and_then(|h| h.video_memory())
+            .map_or((0, 0), |[budget, used, ..]| (budget >> 20, used >> 20));
+        let queued = crate::draw::HEAP_TEXTURES_QUEUE[0].load(Ordering::Relaxed);
+        tracing::info!(
+            target: "victory_gpu::adaptive",
+            "adaptive metrics: fps={fps:.2} cpu_ms={cpu:.2} gpu_wait_ms={gpu:.2} copy_ms={copy_ms:.2} texture_ms={texture_ms:.2} draws={draws:.0} queued={queued} vram_used_mib={used_mib} vram_budget_mib={budget_mib} pressure={}",
+            u8::from(crate::residency::pressured())
+        );
         let dropped = crate::draw::take_dropped() as f64 / frames;
         let indirect = crate::list::take_indirect() as f64 / frames;
         let left_out = crate::pipeline::take_left_out() as f64 / frames;
