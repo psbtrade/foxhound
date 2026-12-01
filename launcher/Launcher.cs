@@ -1532,6 +1532,7 @@ namespace Foxhound
 
         readonly bool playAtOnce;
         readonly bool prepareOnly;
+        readonly bool studioBridge;
         bool prepareOnlySession;
 
         // Arguments: --game <folder or executable> sets the game folder; --play starts at once
@@ -1542,7 +1543,8 @@ namespace Foxhound
         {
             for (int n = 0; n < args.Length; n++)
             {
-                if (args[n] == "--play") playAtOnce = true;
+                if (args[n] == "--studio") studioBridge = true;
+                else if (args[n] == "--play") playAtOnce = true;
                 else if (args[n] == "--prepare") { playAtOnce = true; prepareOnly = true; }
                 else if (args[n] == "--game" && n + 1 < args.Length)
                 {
@@ -1733,7 +1735,7 @@ namespace Foxhound
             {
                 status.Text = "Selectionne le build Xbox et le dossier des ressources, puis JOUER.";
             }
-            if (store.Get("shortcut_made", "0") != "1" && File.Exists(store.Get("game_exe", "")))
+            if (!studioBridge && store.Get("shortcut_made", "0") != "1" && File.Exists(store.Get("game_exe", "")))
             {
                 if (MakeShortcut()) status.Text = "A shortcut to this launcher was put on the desktop.";
                 store.Set("shortcut_made", "1");
@@ -1746,6 +1748,12 @@ namespace Foxhound
                 store.Set("recommended_asked", "1");
                 store.Save();
                 if (Recommended.Ask(this, store, card, true)) { panel.Fill(); status.Text = "The recommended settings are set."; }
+            }
+            if (studioBridge) {
+                Hide();
+                if (File.Exists(store.Get("game_exe", ""))) Play();
+                if (loading == null && game == null) BridgeExit("Preparation ou lancement annule / non disponible.", 1);
+                return;
             }
             if (playAtOnce && File.Exists(store.Get("game_exe", ""))) Play();
         }
@@ -2033,7 +2041,7 @@ namespace Foxhound
                 if(warmExit != 0 && !skippedWarm) { Ui(delegate { BackToLauncher("Preparation des pipelines en echec. Voir prepare.log."); }); return; }
                 if (prepareOnlySession)
                 {
-                    Ui(delegate { if (prepareOnly) { if (loading != null) { loading.Close(); loading = null; } Application.Exit(); } else BackToLauncher(skippedWarm ? "Shaders traduits. Preparation des pipelines interrompue." : "Preparation terminee. Tu peux lancer le jeu."); });
+                    Ui(delegate { if (prepareOnly) { if (loading != null) { loading.Close(); loading = null; } if(studioBridge) BridgeExit("Preparation terminee.",0); else Application.Exit(); } else BackToLauncher(skippedWarm ? "Shaders traduits. Preparation des pipelines interrompue." : "Preparation terminee. Tu peux lancer le jeu."); });
                     return;
                 }
                 Stage("Starting the title", known == 0
@@ -2170,9 +2178,16 @@ namespace Foxhound
             if (log != null) { lock (log) { log.Dispose(); } log = null; }
             window = IntPtr.Zero;
             status.Text = text;
+            if(studioBridge) { BridgeExit(text, 0); return; }
             panel.Fill();
             Show();
             Activate();
+        }
+
+        void BridgeExit(string message, int code) {
+            try { Directory.CreateDirectory(Store.Dir); File.WriteAllText(Path.Combine(Store.Dir,"studio-result.txt"),message); } catch(Exception) {}
+            System.Environment.ExitCode=code;
+            Application.Exit();
         }
 
         // The last "Error: ..." line the game wrote, with a space in front; "" if none.
