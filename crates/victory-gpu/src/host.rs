@@ -10954,6 +10954,7 @@ impl Meter {
         let [back_ms, back_mb] = [0, 1].map(|i| {
             COPY_BACK[i].swap(0, Ordering::Relaxed) as f64 / [1e3, 1e6][i] / frames
         });
+        crate::residency::observe_frame_load(ms, cpu, texture_ms);
         // Stable, compact diagnostic contract for the launcher's live monitor.
         // No game coordinates or assets; metrics from the layer itself.
         let (budget_mib, used_mib) = host()
