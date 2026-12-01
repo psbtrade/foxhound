@@ -1,0 +1,44 @@
+name: VI Adaptive - Windows x64
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'vi-adaptive/**'
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+      - name: Compile native launcher and optimized Foxhound
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\scripts\build-launcher.ps1 -Package
+          if (!(Test-Path target/foxhound-windows-x64/Foxhound.exe) -or !(Test-Path target/foxhound-windows-x64/victory.exe)) { throw 'Missing executable' }
+      - name: Prepare distributable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force package | Out-Null
+          Copy-Item target/foxhound-windows-x64/* package/ -Recurse
+          Rename-Item package/Foxhound.exe VI-Adaptive-Engine.exe
+          Copy-Item launcher/VI-ADAPTIVE.md package/VI-ADAPTIVE.txt
+          git archive --format=zip --output=package/source.zip HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
+          "Repository: $env:GITHUB_REPOSITORY`nCommit: $env:GITHUB_SHA" | Set-Content package/BUILD.txt
+          Get-ChildItem package -Recurse -File | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $($_.Path.Substring((Resolve-Path package).Path.Length+1))" } | Set-Content package/SHA256SUMS.txt
+          Compress-Archive -Path package/* -DestinationPath VI-Adaptive-v0.6-Windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VI-Adaptive-v0.6-Windows-x64
+          path: VI-Adaptive-v0.6-Windows-x64.zip
+          if-no-files-found: error
