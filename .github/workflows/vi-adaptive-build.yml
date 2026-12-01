@@ -70,6 +70,10 @@ jobs:
           } else {
             Remove-Item Env:CSC_LINK,Env:CSC_KEY_PASSWORD -ErrorAction SilentlyContinue
           }
+          $buildInfo = Get-Content build-info.json -Raw | ConvertFrom-Json
+          $buildInfo | Add-Member -NotePropertyName commit -NotePropertyValue $env:GITHUB_SHA -Force
+          $buildInfo | Add-Member -NotePropertyName builtAt -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
+          $buildInfo | ConvertTo-Json | Set-Content build-info.json -Encoding utf8NoBOM
           npm install --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { throw 'Dependency install failed' }
           npm run dist
