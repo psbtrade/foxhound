@@ -8,4 +8,4 @@ The Updates page checks the public GitHub Releases endpoint at startup. Unsigned
 
 The launcher includes no game files, Rockstar artwork, or NVIDIA SDK. Select a local JPG/PNG image if desired. All native rendering optimizations from v0.8 remain. Controller test opens Windows joy.cpl; existing native engine Xbox and PlayStation support remains. Electron does not supply a new controller driver. Diagnostic export copies a bounded set of logs into a local folder (not ZIP); inspect before sharing. No game telemetry uploads.
 
-Build from the branch via .github/workflows/vi-studio-build.yml. Dependencies have pinned direct versions; CI generates a package-lock artifact. Commit a reviewed lockfile before reproducible production release. The first build and physical Windows gameplay/visual testing are pending.
+Build from the branch via .github/workflows/vi-adaptive-build.yml. Dependencies have pinned direct versions; CI generates a package-lock artifact. Commit a reviewed lockfile before reproducible production release. The first build and physical Windows gameplay/visual testing are pending.
