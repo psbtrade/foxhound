@@ -1,4 +1,4 @@
-# VI Adaptive Engine v0.7 — preview
+# VI Adaptive Engine v0.8 — preview
 
 Independent, unofficial fork of Foxhound. Original procedural sunset artwork; no game art or assets are included. GPL-3.0-or-later. Keep the executable, engine and accompanying files together.
 
@@ -29,3 +29,9 @@ Planned: frame-time ingestion and benchmark comparison, explicit memory budget i
 - Select an area manually (dense city, road, countryside, water, interior, cutscene); the engine does not expose a verified player position. Mark a visual or stutter defect to associate a timestamp and area. The per-session zones.csv is included in diagnostic ZIPs. Local zone-history-v1.tsv stores cumulative numeric observations across runs (mixed profiles; not an A/B benchmark). No game assets or coordinates are stored in the repository.
 - Experimental Streaming adaptatif (off by default; restart required) observes actual mean frame time, submission time and texture time each measurement window. Three busy samples (>38 ms frame, >24 ms submission, >3 ms texture) enable a 6 ms soft ceiling on optional texture passes when the due queue is below 1024 and catch-up is inactive. Five calm samples restore the normal cap. Required work and the existing memory protection are retained. The change can delay some textures, and may not increase FPS; test against the unchanged mode on the same route.
 - Automatic geography recognition, zone-specific shader prediction, LOD changes and a complete first-visit pipeline cache are not implemented. Do not copy caches between incompatible driver/engine versions or publish them.
+
+## v0.8 Anti-stutter preview
+- Pipeline wait telemetry records cumulative and maximum wait microseconds, count and unfinished waits per sample window, plus outstanding compilation count. The F1 studio displays queue depth, maximum wait and unfinished waits. Total wait is across threads, not a single-frame duration.
+- Experimental anti-stutter streaming mode defers only not-yet-started early speculative pipeline jobs during host memory pressure. Requested pipelines and screen passes retain priority and existing wait budgets; running compilers are not interrupted. The queue checks recovery every 250 ms if deferred. Slow-job concurrency follows the actual worker count.
+- Bounded local first-use history (up to 32,768 opaque pipeline keys) prioritizes previously requested pipelines in the order observed in the last session, then older keys. Offline preparation uses that order; this is not prediction of an unseen geographical area. No shader bytecode or coordinates are stored in the repository.
+- Compare reference and experimental mode with the same save/route/driver and warmed-cache condition; inspect p95/p99, stalls over 50/100 ms, pipeline waits, textures and VRAM. Keep native 30 fps as the initial target. Automatic location recognition, full predictive scene loading, dynamic LOD, runtime graphics resolution adaptation and changes to frame clock timing remain unimplemented; no FPS gain or crash elimination is claimed.
