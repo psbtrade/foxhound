@@ -485,6 +485,9 @@ namespace Foxhound
                     new string[] { "auto", "6", "8", "10", "12", "16", "20", "24" },
                     new string[] { "Auto (what Windows gives; card: " + cardText + ")", "6 GB", "8 GB", "10 GB", "12 GB", "16 GB", "20 GB", "24 GB" },
                     "The most of the card's memory the layer plans with. Auto: the budget Windows reports. A lower limit leaves memory to other programs and keeps a small card from overflowing into the PC's memory (which is slow). The tested setup uses 11.6 GB at 1440p; under 12 GB choose the Series S profile."),
+                new Opt("adaptive_streaming", "Streaming adaptatif", false, "0",
+                    new string[] { "0", "1" }, new string[] { "Off (reference Foxhound)", "On (experimental, stabilite)" },
+                    "Experimental: limits only speculative texture work when submission and streaming costs are high, with hysteresis. Required textures and existing memory guards are unchanged. Restart to apply; compare the same route with Off and On."),
                 new Opt("textures", "Texture loading", false, "auto",
                     new string[] { "auto", "sharp", "ondemand" },
                     new string[] { "Auto (all detail)", "All detail loaded (sharp)", "Detail on demand (less VRAM, blurry or missing textures)" },
@@ -550,7 +553,7 @@ namespace Foxhound
         // Switches that do not change a shader's translation: left out of the stamp that decides
         // whether the shaders are gone through again.
         public static readonly string[] NotOfShaders = {
-            "VICTORY_DLSS", "VICTORY_DLSS_MODE", "VICTORY_DLSS_PRESET", "VICTORY_FRAMEGEN", "VICTORY_STREAMLINE_DIR", "VICTORY_VRAM_BUDGET_MB",
+            "VICTORY_DLSS", "VICTORY_DLSS_MODE", "VICTORY_DLSS_PRESET", "VICTORY_FRAMEGEN", "VICTORY_STREAMLINE_DIR", "VICTORY_VRAM_BUDGET_MB", "VICTORY_ADAPTIVE_STREAMING",
             "VICTORY_FRAME_INTERVAL_MS", "VICTORY_RECORD", "VICTORY_LOG", "VICTORY_GAME_DIR", "VICTORY_LEVELS_ON_DEMAND", "VICTORY_RIPE_BLOCKS",
             "VICTORY_AMBIENT", "VICTORY_AMBIENT_AIR", "VICTORY_AMBIENT_SPECULAR", "VICTORY_BVH_BUILDER", "VICTORY_DISPLAY", "VICTORY_LAUNCHER_KEYS", "VICTORY_CONTROLS_FILE",
             "VICTORY_PLACED_ORDER", "VICTORY_FRAMEGEN_FRAMES", "VICTORY_DATA_DIR", "VICTORY_GAMERTAG", "VICTORY_TEARING", "VICTORY_FSR_FRAMEGEN", "VICTORY_LEAVE_OUT", "VICTORY_HELPER_PRIORITY", "VICTORY_FG_RECT", "VICTORY_FG_BARS_CLEAR", "VICTORY_BCPACK_SAMPLES",
@@ -607,6 +610,7 @@ namespace Foxhound
             }
             double limit;
             if (double.TryParse(s.Get("vram", "auto"), out limit)) env["VICTORY_VRAM_BUDGET_MB"] = ((int)(limit * 1024)).ToString();
+            if (s.Get("adaptive_streaming", "0") == "1") env["VICTORY_ADAPTIVE_STREAMING"] = "1";
             string textures = s.Get("textures", "auto");
             // (auto was "on demand under 11 GB" until 2026-11-28: on a 6 GB card it left a first scene's textures and
             // models missing, ~19,600 waiting; off, as the layer's default, they load)
@@ -1494,6 +1498,7 @@ namespace Foxhound
 
         readonly bool playAtOnce;
         readonly bool prepareOnly;
+        bool prepareOnlySession;
 
         // Arguments: --game <folder or executable> sets the game folder; --play starts at once
         // with the saved settings (for a shortcut that skips this window); --prepare translates the
@@ -1593,8 +1598,11 @@ namespace Foxhound
             {
                 if (Recommended.Ask(this, store, card, false)) { panel.Fill(); status.Text = "The recommended settings are set."; }
             };
-            Controls.AddRange(new Control[] { head, sub, recommend, panel, extraLabel, extraBox, status, play, keys, shortcut, logs, quit });
-            ClientSize = new Size(w + 2 * x, y + 62);
+            Button prepare = Theme.Button("Preparer les shaders sans lancer le jeu", false);
+            prepare.Location = new Point(x,y+48); prepare.Size = new Size(w,34);
+            prepare.Click += delegate { Play(true); };
+            Controls.AddRange(new Control[] { head, sub, recommend, panel, extraLabel, extraBox, status, play, keys, shortcut, logs, quit, prepare });
+            ClientSize = new Size(w + 2 * x, y + 100);
             AcceptButton = play;
             watch.Interval = 40;
             watch.Tick += delegate { Watch(); };
@@ -1861,7 +1869,7 @@ namespace Foxhound
 
         // ---- preparing and starting ----
 
-        void Play()
+        void Play(bool only = false)
         {
             if (game != null || loading != null) return;
             store.Set("extra", extraBox.Text.Replace("\r", ""));
@@ -1882,6 +1890,7 @@ namespace Foxhound
             Dictionary<string, string> env = Settings.Environment_(store, card);
             env["VICTORY_GAME_DIR"] = Path.GetDirectoryName(exe);
             string console = Settings.SeriesS(store) ? "series-s" : "series-x";
+            prepareOnlySession = only || prepareOnly;
             cancelled = false;
             skippedWarm = false;
             loading = new LoadingForm();
@@ -1981,9 +1990,9 @@ namespace Foxhound
                 Ui(delegate { if (loading != null) loading.CanSkip(false); });
                 if (cancelled) { Ui(delegate { BackToLauncher("Cancelled."); }); return; }
                 if(warmExit != 0 && !skippedWarm) { Ui(delegate { BackToLauncher("Preparation des pipelines en echec. Voir prepare.log."); }); return; }
-                if (prepareOnly)
+                if (prepareOnlySession)
                 {
-                    Ui(delegate { if (loading != null) { loading.Close(); loading = null; } Application.Exit(); });
+                    Ui(delegate { if (prepareOnly) { if (loading != null) { loading.Close(); loading = null; } Application.Exit(); } else BackToLauncher(skippedWarm ? "Shaders traduits. Preparation des pipelines interrompue." : "Preparation terminee. Tu peux lancer le jeu."); });
                     return;
                 }
                 Stage("Starting the title", known == 0
