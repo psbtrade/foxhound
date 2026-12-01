@@ -890,10 +890,9 @@ namespace Foxhound
         public static void Fit(Form f)
         {
             float k = Dpi / 96f;
-            if (Math.Abs(k - 1f) < 0.01f) return;
             Point at = f.Location;
             Size before = f.ClientSize;
-            f.Scale(new SizeF(k, k));
+            if (Math.Abs(k - 1f) >= 0.01f) f.Scale(new SizeF(k, k));
             f.Location = at;
             // Windows keeps a window within the screen: what does not fit is reached by scrolling.
             Size full = new Size((int)Math.Round(before.Width * k), (int)Math.Round(before.Height * k));
@@ -1528,9 +1527,9 @@ namespace Foxhound
             keys.Location = new Point(x + 212, y + 3); keys.Width = 104;
             keys.Click += delegate { using (ControlsForm f = new ControlsForm(false)) f.ShowDialog(this); };
             play.Click += delegate { Play(); };
-            Button shortcut = Theme.Button("Desktop shortcut", false);
+            Button shortcut = Theme.Button("Export logs", false);
             shortcut.Location = new Point(x + 324, y + 3); shortcut.Width = 128;
-            shortcut.Click += delegate { status.Text = MakeShortcut() ? "A shortcut to this launcher is on the desktop." : "The shortcut could not be made."; };
+            shortcut.Click += delegate { ExportLogs(); };
             Button logs = Theme.Button("Logs", false);
             logs.Location = new Point(x + 460, y + 3); logs.Width = 64;
             logs.Click += delegate { Directory.CreateDirectory(Store.LogDir); Process.Start("explorer.exe", "\"" + Store.LogDir + "\""); };
@@ -1559,6 +1558,43 @@ namespace Foxhound
             };
             ShowPaths();
             panel.Fill();
+        }
+
+        void ExportLogs()
+        {
+            try
+            {
+                Directory.CreateDirectory(Store.LogDir);
+                string[] files = Directory.GetFiles(Store.LogDir, "foxhound-*.log");
+                Array.Sort(files, StringComparer.Ordinal);
+                if (files.Length == 0) { status.Text = "Aucun journal de partie pour le moment."; return; }
+                string latest = files[files.Length-1];
+                if (MessageBox.Show(this, "Exporter les journaux de la derniere partie et de la preparation ? Ils peuvent contenir des chemins locaux. Verifie le ZIP avant de le partager. Aucun fichier du jeu, cache, capture ou dump ne sera inclus.", "Diagnostics", MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes) return;
+                using (SaveFileDialog d = new SaveFileDialog())
+                {
+                    d.Filter = "ZIP (*.zip)|*.zip"; d.FileName = "VI-Adaptive-diagnostics-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + ".zip";
+                    if (d.ShowDialog(this) != DialogResult.OK) return;
+                    string temporary = d.FileName + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                    try
+                    {
+                        using (FileStream f = new FileStream(temporary, FileMode.CreateNew))
+                        using (var z = new System.IO.Compression.ZipArchive(f, System.IO.Compression.ZipArchiveMode.Create))
+                        {
+                            string[] inputs = { latest, Path.ChangeExtension(latest,"telemetry.csv"), Path.ChangeExtension(latest,"session.txt"), Path.ChangeExtension(latest,"gpu.csv"), Path.Combine(Store.LogDir,"prepare.log"), Path.Combine(Store.LogDir,"launcher-errors.log") };
+                            foreach(string input in inputs)
+                            {
+                                if(!File.Exists(input)) continue;
+                                var entry = z.CreateEntry(Path.GetFileName(input), System.IO.Compression.CompressionLevel.Fastest);
+                                using(var dest = entry.Open()) using(var source = new FileStream(input,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)) source.CopyTo(dest);
+                            }
+                        }
+                        if(File.Exists(d.FileName)) File.Replace(temporary,d.FileName,null); else File.Move(temporary,d.FileName);
+                    }
+                    finally { if(File.Exists(temporary)) File.Delete(temporary); }
+                    status.Text = "ZIP de diagnostic cree. Verifie-le avant partage.";
+                }
+            }
+            catch(Exception e) { status.Text = "Export impossible : " + e.Message; }
         }
 
         TextBox PathRow(string label, int x, int y, int w, Action pick)
@@ -1956,7 +1992,7 @@ namespace Foxhound
                 // The last 8 logs are kept.
                 string[] old = Directory.GetFiles(Store.LogDir, "foxhound-*.log");
                 Array.Sort(old, StringComparer.Ordinal);
-                for (int n = 0; n < old.Length - 7; n++) { try { File.Delete(old[n]); } catch (IOException) { } }
+                for (int n = 0; n < old.Length - 7; n++) { try { File.Delete(old[n]); foreach(string ext in new string[]{"telemetry.csv","session.txt","gpu.csv"}) File.Delete(Path.ChangeExtension(old[n],ext)); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
                 // A capture trigger left by an earlier run (the layer watches the file and does not remove it) would
                 // capture this run's first frame, and a run takes one capture: F2 then did nothing (2026-11-29).
                 try { File.Delete(Path.Combine(Settings.CaptureDir, "go")); } catch (IOException) { } catch (UnauthorizedAccessException) { }
@@ -2196,7 +2232,9 @@ namespace Foxhound
             public ulong TotalPhys, AvailPhys, TotalPageFile, AvailPageFile, TotalVirtual, AvailVirtual, AvailExtended;
         }
         [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx([In,Out] Memory m);
-        readonly string file, events;
+        readonly string file, events, gpuFile;
+        volatile bool stopGpu;
+        Thread gpuWorker;
         readonly Stopwatch clock = Stopwatch.StartNew();
         long lastMs=-2000;
         double lastCpu=-1;
@@ -2210,11 +2248,38 @@ namespace Foxhound
         {
             file=Path.ChangeExtension(logPath,"telemetry.csv");
             events=Path.ChangeExtension(logPath,"session.txt");
+            gpuFile=Path.ChangeExtension(logPath,"gpu.csv");
             File.WriteAllText(file,"utc,elapsed_ms,ram_free_mib,ram_total_mib,commit_used_mib,commit_limit_mib,commit_pct,process_working_mib,process_private_mib,process_cpu_pct,threads,handles,pressure\n");
             Mark("START pid="+p.Id+" gpu="+gpu+" dedicated_vram_gib="+N(vram)+" logical_cpu="+Environment.ProcessorCount+" os="+Environment.OSVersion.Version+" engine_version="+FileVersionInfo.GetVersionInfo(engine).FileVersion);
             Mark("Build bytes="+new FileInfo(exe).Length+" engine bytes="+new FileInfo(engine).Length+" engine modified UTC="+File.GetLastWriteTimeUtc(engine).ToString("o"));
             try { Mark("Game drive free MiB="+N(new DriveInfo(Path.GetPathRoot(exe)).AvailableFreeSpace/MiB)); } catch (Exception) {}
             Tick(p);
+            StartGpu(gpu);
+        }
+        void StartGpu(string gpu)
+        {
+            if(gpu.IndexOf("NVIDIA",StringComparison.OrdinalIgnoreCase)<0) return;
+            string smi=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),"nvidia-smi.exe");
+            if(!File.Exists(smi)) smi=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"NVIDIA Corporation\NVSMI\nvidia-smi.exe");
+            if(!File.Exists(smi)) { Mark("NVIDIA telemetry unavailable (nvidia-smi not found in standard paths)."); return; }
+            gpuWorker=new Thread(delegate() {
+                try {
+                    File.WriteAllText(gpuFile,"utc,index,driver_version,gpu_util_pct,memory_used_mib,memory_total_mib,temperature_c\n");
+                    while(!stopGpu) {
+                        using(var proc=new Process()) {
+                            proc.StartInfo=new ProcessStartInfo(smi,"--query-gpu=index,driver_version,utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits");
+                            proc.StartInfo.UseShellExecute=false; proc.StartInfo.CreateNoWindow=true; proc.StartInfo.RedirectStandardOutput=true;
+                            proc.Start();
+                            if(proc.WaitForExit(2000)) {
+                                string result=proc.StandardOutput.ReadToEnd();
+                                if(proc.ExitCode==0 && !stopGpu) foreach(string row in result.Split(new char[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries)) File.AppendAllText(gpuFile,DateTime.UtcNow.ToString("o")+","+row+"\n");
+                            } else { try { proc.Kill(); } catch(Exception) {} }
+                        }
+                        for(int i=0;i<50 && !stopGpu;i++) Thread.Sleep(100);
+                    }
+                } catch(Exception e) { Mark("GPU telemetry unavailable: "+e.GetType().Name); }
+            });
+            gpuWorker.IsBackground=true; gpuWorker.Start();
         }
         public void Mark(string message)
         {
@@ -2247,7 +2312,7 @@ namespace Foxhound
         }
         public void Finish(Process p,string reason)
         {
-            if(finished) return; finished=true;
+            if(finished) return; finished=true; stopGpu=true;
             string code="unknown";
             try { if(p!=null && p.HasExited) { p.WaitForExit(); code=p.ExitCode+" (0x"+unchecked((uint)p.ExitCode).ToString("X8")+")"; } } catch(Exception) {}
             Mark("END elapsed_ms="+clock.ElapsedMilliseconds+" exit="+code+" reason="+reason);
