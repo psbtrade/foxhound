@@ -10954,6 +10954,12 @@ impl Meter {
         let [back_ms, back_mb] = [0, 1].map(|i| {
             COPY_BACK[i].swap(0, Ordering::Relaxed) as f64 / [1e3, 1e6][i] / frames
         });
+        let [wait_us, max_us, wait_count, timeouts] = crate::pipeline::take_wait_stats();
+        tracing::info!(
+            target: "victory_gpu::adaptive",
+            "adaptive pipeline: pending={} wait_total_us={wait_us} wait_max_us={max_us} waits={wait_count} timeouts={timeouts}",
+            crate::pipeline::making()
+        );
         crate::residency::observe_frame_load(ms, cpu, texture_ms);
         // Stable, compact diagnostic contract for the launcher's live monitor.
         // No game coordinates or assets; metrics from the layer itself.
