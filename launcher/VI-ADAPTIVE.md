@@ -1,4 +1,4 @@
-# VI Adaptive Engine v0.8 — preview
+# VI Adaptive Engine v0.9 — preview
 
 Independent, unofficial fork of Foxhound. Original procedural sunset artwork; no game art or assets are included. GPL-3.0-or-later. Keep the executable, engine and accompanying files together.
 
@@ -35,3 +35,8 @@ Planned: frame-time ingestion and benchmark comparison, explicit memory budget i
 - Experimental anti-stutter streaming mode defers only not-yet-started early speculative pipeline jobs during host memory pressure. Requested pipelines and screen passes retain priority and existing wait budgets; running compilers are not interrupted. The queue checks recovery every 250 ms if deferred. Slow-job concurrency follows the actual worker count.
 - Bounded local first-use history (up to 32,768 opaque pipeline keys) prioritizes previously requested pipelines in the order observed in the last session, then older keys. Offline preparation uses that order; this is not prediction of an unseen geographical area. No shader bytecode or coordinates are stored in the repository.
 - Compare reference and experimental mode with the same save/route/driver and warmed-cache condition; inspect p95/p99, stalls over 50/100 ms, pipeline waits, textures and VRAM. Keep native 30 fps as the initial target. Automatic location recognition, full predictive scene loading, dynamic LOD, runtime graphics resolution adaptation and changes to frame clock timing remain unimplemented; no FPS gain or crash elimination is claimed.
+
+## v0.9 Dashboard and controllers
+- Five-page game dashboard: home, library, performance, controllers and diagnostics. Persistent launch button and status; original local artwork or user-selected banner. Existing configuration and engine logic are retained.
+- Controller page tests connected XInput pads (first available slot, raw sticks, triggers and button mask) while visible. Native PlayStation HID is supported by the upstream GameInput bridge; the launcher XInput test does not detect raw HID devices. Windows joy.cpl is available for additional testing. This is not a new gamepad driver or full controller navigation of the launcher. In-game support and vibration must be verified with physical hardware.
+- No game art, game files or proprietary SDKs are bundled. This UI has not yet been visually tested on a physical Windows PC.
