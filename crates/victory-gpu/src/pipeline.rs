@@ -473,6 +473,11 @@ pub(crate) fn making() -> u64 {
     make::waiting()
 }
 
+#[cfg(windows)]
+pub(crate) fn take_wait_stats() -> [u64; 4] {
+    make::take_wait_stats()
+}
+
 /// Whether the frame about to be shown is not, and the picture on the screen
 /// stays as it was (`VICTORY_FIRST_HOLD`, on unless `0`): on a first start
 /// ([`library::cold_start`]) while at least 64 host pipelines are being made,
