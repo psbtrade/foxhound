@@ -1159,6 +1159,23 @@ fn create() -> windows::core::Result<Host> {
             victory_shader::emit::set_host_rdna(vendor == Some(0x1002) && o1.WaveLaneCountMin == 32 && o1.WaveLaneCountMax == 64);
             victory_shader::emit::set_host_nvidia(vendor == Some(0x10DE));
         }
+        // Report capabilities only. Do not select a different barrier model or
+        // change heap types until their lifetime and synchronization are validated.
+        let mut o12 = D3D12_FEATURE_DATA_D3D12_OPTIONS12::default();
+        let enhanced = device
+            .CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12, (&raw mut o12).cast(), size_of_val(&o12) as u32)
+            .is_ok() && o12.EnhancedBarriersSupported.as_bool();
+        let mut o16 = D3D12_FEATURE_DATA_D3D12_OPTIONS16::default();
+        let upload = device
+            .CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS16, (&raw mut o16).cast(), size_of_val(&o16) as u32)
+            .is_ok() && o16.GPUUploadHeapSupported.as_bool();
+        tracing::info!(
+            target: "victory_gpu::adaptive",
+            "adaptive dx: enhanced_barriers={} gpu_upload_heap={} background_pause_requested={}",
+            u8::from(enhanced),
+            u8::from(upload),
+            u8::from(std::env::var_os("VICTORY_D3D12_BACKGROUND").is_some_and(|v| v == "0"))
+        );
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
             .flatten();
