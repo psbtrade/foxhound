@@ -1,0 +1,124 @@
+name: VI Adaptive Studio - Electron Windows
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish tested installer to public GitHub Releases
+        type: boolean
+        default: false
+  push:
+    branches: ['vi-adaptive/**']
+    paths:
+      - 'studio/**'
+      - 'launcher/**'
+      - 'crates/**'
+      - 'apps/**'
+      - 'scripts/build-launcher.ps1'
+      - '.github/workflows/vi-studio-build.yml'
+permissions:
+  contents: read
+concurrency:
+  group: vi-studio-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build native engine and session bridge
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust install failed' }
+          rustup default stable
+          & .\scripts\build-launcher.ps1 -Package
+          if (!(Test-Path target/foxhound-windows-x64/Foxhound.exe) -or !(Test-Path target/foxhound-windows-x64/victory.exe)) { throw 'Engine missing' }
+          New-Item -ItemType Directory -Force studio/engine | Out-Null
+          Copy-Item target/foxhound-windows-x64/* studio/engine/ -Recurse
+          git archive --format=zip --output=studio/source.zip HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
+      - name: Check JS and compatibility tests
+        working-directory: studio
+        shell: pwsh
+        run: |
+          node --check main.js
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          node --check preload.js
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          node --check renderer.js
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          npm test
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Build Windows installer
+        working-directory: studio
+        shell: pwsh
+        env:
+          CSC_LINK: ${{ secrets.STUDIO_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.STUDIO_CSC_KEY_PASSWORD }}
+          STUDIO_PUBLISHER: ${{ vars.STUDIO_PUBLISHER }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:CSC_LINK -and $env:STUDIO_PUBLISHER) {
+            @{publisher=$env:STUDIO_PUBLISHER} | ConvertTo-Json | Set-Content build-info.json -Encoding utf8NoBOM
+            node -e "const fs=require('fs');const p=require('./package.json');p.build.publish={provider:'github',owner:'psbtrade',repo:'foxhound'};p.build.win.publisherName=process.env.STUDIO_PUBLISHER;fs.writeFileSync('package.json',JSON.stringify(p,null,2))"
+            if ($LASTEXITCODE -ne 0) { throw 'Signing config failed' }
+          } else {
+            Remove-Item Env:CSC_LINK,Env:CSC_KEY_PASSWORD -ErrorAction SilentlyContinue
+          }
+          npm install --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency install failed' }
+          npm run dist
+          if ($LASTEXITCODE -ne 0) { throw 'Packaging failed' }
+          if (!(Test-Path dist/VI-Adaptive-Studio-Setup-*.exe)) { throw 'Installer missing' }
+          if ($env:CSC_LINK -and $env:STUDIO_PUBLISHER) {
+            $installer=Get-ChildItem dist/VI-Adaptive-Studio-Setup-*.exe | Select-Object -First 1
+            if ((Get-AuthenticodeSignature $installer.FullName).Status -ne 'Valid') { throw 'Installer signature invalid' }
+            if (!(Test-Path dist/latest.yml)) { throw 'Signed update metadata missing' }
+          }
+      - name: Smoke test packaged UI
+        working-directory: studio
+        shell: pwsh
+        run: |
+          $p=Start-Process -FilePath 'dist/win-unpacked/VI Adaptive Studio.exe' -ArgumentList '--studio-smoke' -PassThru
+          if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Electron smoke test timed out' }
+          if ($p.ExitCode -ne 0) { throw 'Electron UI smoke test failed' }
+      - name: Checksums and dependency lock
+        working-directory: studio
+        shell: pwsh
+        run: |
+          Get-ChildItem dist -File | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $(Split-Path $_.Path -Leaf)" } | Set-Content dist/SHA256SUMS.txt
+          Copy-Item package-lock.json dist/package-lock.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VI-Adaptive-Studio-Windows
+          path: |
+            studio/dist/*.exe
+            studio/dist/*.blockmap
+            studio/dist/latest.yml
+            studio/dist/SHA256SUMS.txt
+            studio/dist/package-lock.json
+          if-no-files-found: error
+  release:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release && github.repository == 'psbtrade/foxhound' && github.ref == 'refs/heads/vi-adaptive/v0.6'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: VI-Adaptive-Studio-Windows
+          path: release
+      - name: Publish immutable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./studio/package.json').version")
+          gh release create "v$VERSION" release/* --target "$GITHUB_SHA" --title "VI Adaptive Studio $VERSION" --notes "Windows installer. See source and checksums; no game files included. Unsigned releases require manual installation."
