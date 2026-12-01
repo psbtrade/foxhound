@@ -31,3 +31,69 @@ jobs:
       # Includes xtask's repository_passes_policy, the asset-policy check.
       - name: Tests
         run: cargo test --workspace --locked
+
+  studio_windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build native engine and session bridge
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust install failed' }
+          rustup default stable
+          & .\scripts\build-launcher.ps1 -Package
+          if (!(Test-Path target/foxhound-windows-x64/Foxhound.exe) -or !(Test-Path target/foxhound-windows-x64/victory.exe)) { throw 'Engine missing' }
+          New-Item -ItemType Directory -Force studio/engine | Out-Null
+          Copy-Item target/foxhound-windows-x64/* studio/engine/ -Recurse
+          git archive --format=zip --output=studio/source.zip HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
+      - name: Check JS and compatibility tests
+        working-directory: studio
+        shell: pwsh
+        run: |
+          node --check main.js
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          node --check preload.js
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          node --check renderer.js
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          npm test
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Build Windows installer
+        working-directory: studio
+        shell: pwsh
+        run: |
+          npm install --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          npm run dist
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (!(Test-Path dist/VI-Adaptive-Studio-Setup-*.exe)) { throw 'Installer missing' }
+      - name: Smoke test packaged UI
+        working-directory: studio
+        shell: pwsh
+        run: |
+          $p=Start-Process -FilePath 'dist/win-unpacked/VI Adaptive Studio.exe' -ArgumentList '--studio-smoke' -PassThru
+          if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Electron smoke test timed out' }
+          if ($p.ExitCode -ne 0) { throw 'Electron UI smoke test failed' }
+      - name: Checksums and dependency lock
+        working-directory: studio
+        shell: pwsh
+        run: |
+          Get-ChildItem dist -File | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $(Split-Path $_.Path -Leaf)" } | Set-Content dist/SHA256SUMS.txt
+          Copy-Item package-lock.json dist/package-lock.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VI-Adaptive-Studio-Windows
+          path: |
+            studio/dist/*.exe
+            studio/dist/*.blockmap
+            studio/dist/latest.yml
+            studio/dist/SHA256SUMS.txt
+            studio/dist/package-lock.json
+          if-no-files-found: error
