@@ -123,7 +123,20 @@ fn fill() {
     let began = std::time::Instant::now();
     let mut want = first();
     let mut said = false;
+    let mut suspended = false;
     loop {
+        // These are optional, unused buffers. Do not compete with live game allocations
+        // when host commit or physical memory is under pressure. Keep the existing pool
+        // available to the render path; the residency module provides hysteresis.
+        let pause = crate::residency::pressured() || crate::residency::critical_commit();
+        if pause != suspended {
+            suspended = pause;
+            tracing::info!(suspended, "adaptive: speculative buffer refill pressure state");
+        }
+        if pause {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            continue;
+        }
         let shared = SHARED.lock().unwrap_or_else(|e| e.into_inner()).len();
         let card = CARD.lock().unwrap_or_else(|e| e.into_inner()).len();
         let card_wanted = CARD_WANTED.load(Ordering::Relaxed);
@@ -151,15 +164,23 @@ fn fill() {
             std::thread::sleep(std::time::Duration::from_millis(if said { 20 } else { 50 }));
             continue;
         }
+        let mut progressed = false;
         if more_shared
             && let Some((buffer, data)) = host.shared_buffer_now(SIZE)
         {
             SHARED.lock().unwrap_or_else(|e| e.into_inner()).push(Shared(buffer, data as usize));
+            progressed = true;
         }
         if more_card
             && let Some(buffer) = host.uav_buffer(SIZE)
         {
             CARD.lock().unwrap_or_else(|e| e.into_inner()).push(Card(buffer));
+            progressed = true;
+        }
+        // Allocation can fail while DXGI still reports room. Never busy-loop
+        // on a failed speculative allocation, or contend with the render thread.
+        if !progressed {
+            std::thread::sleep(std::time::Duration::from_millis(50));
         }
     }
 }
