@@ -35,6 +35,9 @@ jobs:
           if (!(Test-Path target/foxhound-windows-x64/Foxhound.exe) -or !(Test-Path target/foxhound-windows-x64/victory.exe)) { throw 'Engine missing' }
           New-Item -ItemType Directory -Force studio/engine | Out-Null
           Copy-Item target/foxhound-windows-x64/* studio/engine/ -Recurse
+          $manifest = @{}
+          foreach ($n in @('Foxhound.exe','victory.exe')) { $manifest[$n] = (Get-FileHash (Join-Path studio/engine $n) -Algorithm SHA256).Hash.ToLowerInvariant() }
+          $manifest | ConvertTo-Json | Set-Content studio/engine/engine-integrity.json -Encoding utf8
           git archive --format=zip --output=studio/source.zip HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
       - name: Check JS and compatibility tests
@@ -44,6 +47,8 @@ jobs:
           node --check main.js
           if ($LASTEXITCODE -ne 0) { exit 1 }
           node --check preload.js
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          node --check diagnostics.cjs
           if ($LASTEXITCODE -ne 0) { exit 1 }
           node --check renderer.js
           if ($LASTEXITCODE -ne 0) { exit 1 }
@@ -79,6 +84,8 @@ jobs:
         working-directory: studio
         shell: pwsh
         run: |
+          $manifest = Get-Content dist/win-unpacked/resources/engine/engine-integrity.json -Raw | ConvertFrom-Json
+          foreach ($n in @('Foxhound.exe','victory.exe')) { if ((Get-FileHash (Join-Path dist/win-unpacked/resources/engine $n) -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest.$n) { throw "Packaged engine mismatch: $n" } }
           $p=Start-Process -FilePath 'dist/win-unpacked/VI Adaptive Studio.exe' -ArgumentList '--studio-smoke' -PassThru
           if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Electron smoke test timed out' }
           if ($p.ExitCode -ne 0) { throw 'Electron UI smoke test failed' }
