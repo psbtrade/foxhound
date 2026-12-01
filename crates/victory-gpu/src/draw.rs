@@ -3359,7 +3359,7 @@ impl State {
                     PASS_FRAME_NANOS.store(0, Ordering::Relaxed);
                 }
                 let cap = texspk_cap_ms(cap, vram_budget, room, pressured, catchup_active);
-                let cap = crate::residency::adaptive_texture_cap(cap, on_time as usize, catchup_active);
+                let cap = crate::residency::adaptive_texture_cap(cap, on_time, catchup_active);
                 pass_span_left(span, cap, PASS_FRAME_NANOS.load(Ordering::Relaxed))
             }
             _ => span,
