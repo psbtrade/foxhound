@@ -1,6 +1,6 @@
 {
   "name": "vi-adaptive-studio",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Independent local Foxhound performance studio",
   "author": "VI Adaptive",
   "main": "main.js",
